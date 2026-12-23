@@ -1,0 +1,165 @@
+{
+  "id": "com.example.audiomack",
+  "name": "Audiomack",
+  "description": "Searches and plays Audiomack tracks, signs in with your Audiomack account to show your liked songs on Home, and downloads tracks as M4A or MP3 files.",
+  "icon": "assets/icon.svg",
+  "publisher": "Community Author",
+  "tags": [
+    "music",
+    "stream",
+    "download"
+  ],
+  "version": "0.1.0",
+  "license": "MIT",
+  "sdk": "1.0.0",
+  "backend": "backend.js",
+  "resourceClass": "ordinary",
+  "dataVersion": 1,
+  "permissions": [
+    "http:*",
+    "secrets.read",
+    "cache",
+    "records",
+    "library.read",
+    "files.server",
+    "files.server.write"
+  ],
+  "providers": [
+    {
+      "id": "com.example.audiomack:catalog",
+      "name": "Audiomack catalog",
+      "methods": [
+        "catalog.spec",
+        "catalog.find",
+        "catalog.read",
+        "connect.start",
+        "connect.complete"
+      ],
+      "kinds": [
+        "caye.music:track"
+      ],
+      "connectionScopes": [
+        "personal",
+        "server"
+      ],
+      "connectionGroup": "audiomack",
+      "lookupFind": true
+    },
+    {
+      "id": "com.example.audiomack:stream",
+      "name": "Audiomack stream",
+      "methods": [
+        "source.search",
+        "source.read",
+        "source.find",
+        "source.resolve",
+        "connect.start",
+        "connect.complete"
+      ],
+      "kinds": [
+        "caye:audio",
+        "caye.music:track"
+      ],
+      "capabilities": [
+        "audio"
+      ],
+      "connectionScopes": [
+        "personal",
+        "server"
+      ],
+      "connectionGroup": "audiomack"
+    },
+    {
+      "id": "com.example.audiomack:actions",
+      "name": "Audiomack actions",
+      "methods": [
+        "action.run"
+      ],
+      "kinds": [],
+      "connectionScopes": [
+        "personal",
+        "server"
+      ],
+      "connectionGroup": "audiomack"
+    },
+    {
+      "id": "com.example.audiomack:downloads",
+      "name": "Audiomack downloads",
+      "methods": [
+        "acquisition.find",
+        "acquisition.resolve",
+        "acquisition.submit",
+        "acquisition.status",
+        "acquisition.control",
+        "acquisition.reconcile",
+        "acquisition.test"
+      ],
+      "kinds": [
+        "caye.music:track"
+      ],
+      "connectionScopes": [
+        "server"
+      ],
+      "connectionGroup": "audiomack",
+      "accepts": [
+        "external"
+      ],
+      "smartFilters": [
+        "text"
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "id": "com.example.audiomack:liked-songs",
+      "name": "Audiomack liked songs",
+      "description": "Returns the signed-in Audiomack account's liked tracks for the Home shelf.",
+      "providerId": "com.example.audiomack:actions",
+      "target": "none",
+      "inputFields": [],
+      "resultFields": [],
+      "durable": false,
+      "permissions": [
+        "http:*",
+        "secrets.read",
+        "cache",
+        "records"
+      ]
+    }
+  ],
+  "surfaces": [
+    {
+      "id": "liked-songs",
+      "name": "Audiomack liked songs",
+      "placement": "shelves",
+      "uiMode": "declarative",
+      "asset": "assets/liked-songs.json"
+    }
+  ],
+  "kinds": [],
+  "connectionFields": [
+    {
+      "id": "account",
+      "kind": "secret",
+      "required": false,
+      "label": "Audiomack account",
+      "hint": "Use Sign in to connect your Audiomack account. Liked songs use the sign-in. Search, playback, and downloads of public tracks work with only the Consumer Key and Secret."
+    },
+    {
+      "id": "consumerKey",
+      "kind": "text",
+      "required": false,
+      "label": "Audiomack Consumer Key",
+      "hint": "Audiomack API access is per app. Request a Consumer Key and Secret from Audiomack (see the API docs), or use the key from an approved app. Paste the key here, save, then click Sign in (optional).",
+      "link": "https://audiomack.com/data-api/docs"
+    },
+    {
+      "id": "consumerSecret",
+      "kind": "text",
+      "required": false,
+      "label": "Audiomack Consumer Secret",
+      "hint": "Paste the Consumer Secret from the same Audiomack app. Audiomack signs every API request with this secret. Caye keeps this connection field on your server."
+    }
+  ],
+  "releaseNotes": "First version: search Audiomack tracks, sign in with OAuth, show liked songs on the Home shelf, play tracks in Caye, and download tracks as M4A or MP3 files."
+}

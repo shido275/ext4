@@ -1,0 +1,11 @@
+{
+  "blocks": [
+    {
+      "type": "shelf",
+      "id": "liked-songs",
+      "title": "Audiomack liked songs",
+      "actionId": "com.example.audiomack:liked-songs",
+      "emptyText": "No liked Audiomack songs yet. Connect your Audiomack account, or like songs on Audiomack."
+    }
+  ]
+}
