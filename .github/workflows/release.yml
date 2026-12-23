@@ -8,6 +8,7 @@ on:
       - yt-music/**
       - archive-music/**
       - soundcloud/**
+      - audiomack/**
       - index.json
       - scripts/**
       - .github/workflows/release.yml
