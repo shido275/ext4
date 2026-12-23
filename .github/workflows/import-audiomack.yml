@@ -19,13 +19,12 @@ jobs:
         run: |
           cat .import-tmp/part0 .import-tmp/part1 .import-tmp/part2 .import-tmp/part3 .import-tmp/part4 .import-tmp/part5 > audiomack/backend.js
           echo "c6e2a8c6f7d3789b32e9470308ba396564950ed7296138a737e3872c1e5d8dfa  audiomack/backend.js" | sha256sum -c -
-          python3 -c "from pathlib import Path; p=Path('.github/workflows/release.yml'); s=p.read_text(); n='      - soundcloud/**\n'; assert n in s; p.write_text(s if '      - audiomack/**\n' in s else s.replace(n, n + '      - audiomack/**\n'))"
           rm -rf .import-tmp
           git rm -q .github/workflows/import-audiomack.yml
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -A -- audiomack/backend.js .import-tmp .github/workflows/release.yml
-          git commit -m 'Add Audiomack plugin backend and release path'
+          git add -A -- audiomack/backend.js .import-tmp
+          git commit -m 'Add Audiomack plugin backend'
           git push
           python3 scripts/release.py
           if ! git diff --quiet -- index.json; then
