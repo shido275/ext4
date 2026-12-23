@@ -1,0 +1,12 @@
+{
+  "name": "com.example.archivemusic",
+  "version": "0.1.0",
+  "description": "Archive Music: searches Internet Archive for music, reads song and album details, and offers direct audio downloads.",
+  "main": "backend.js",
+  "scripts": {
+    "dev": "caye package dev",
+    "test": "caye package test",
+    "pack": "caye package pack",
+    "share": "caye package share"
+  }
+}
