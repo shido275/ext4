@@ -47,12 +47,12 @@
     {
       "pluginId": "com.example.soundcloud",
       "name": "SoundCloud",
-      "version": "0.1.0",
-      "url": "https://github.com/shido275/ext4/releases/download/com.example.soundcloud-0.1.0/soundcloud-0.1.0.zip",
-      "digest": "d1fc5f5fa74567e5a4ec5f3dad9fdcdb929f2262dac547a0f052099f1398ceb5",
+      "version": "0.1.1",
+      "url": "https://github.com/shido275/ext4/releases/download/com.example.soundcloud-0.1.1/soundcloud-0.1.1.zip",
+      "digest": "3649912ae88411006bad78046bbc29fa8a4b7f551c81c9cd4fd8609b8e21e63e",
       "publisher": "Community Author",
       "sdk": "^1.0.0",
-      "notes": "First version: search SoundCloud tracks, sign in with OAuth, show liked songs on the Home shelf, play tracks in Caye, and download tracks as MP3 files.",
+      "notes": "Version 0.1.1: Fixes the install error \"This file isn't a valid plugin package, or its signature doesn't match.\" Version 0.1.0 had a Client ID hint of 280 characters, which is over Caye's 200-character limit for a connection field hint. The hint is now shorter. The plugin code and permissions are unchanged.",
       "description": "Searches and plays SoundCloud tracks, signs in with your SoundCloud account to show your liked songs on Home, and downloads tracks as MP3 files.",
       "tags": [
         "music",
