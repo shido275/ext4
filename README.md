@@ -1,2 +1,23 @@
 # ext4
-Caye plugin repository: FFMPEG Download, YT Music and Archive Music in one repo (index.json at the root).
+
+A Caye plugin repository with all our Caye plugins in one repo. Caye reads `index.json` at the repo root and installs the release you pick.
+
+## Plugins
+
+| Plugin | Plugin ID | Version | Package | Source |
+| ------ | --------- | ------- | ------- | ------ |
+| FFMPEG Download | `com.example.ffmpegdownload` | 0.2.0 | [com.example.ffmpegdownload-0.2.0.zip](https://github.com/shido275/ext4/releases/download/com.example.ffmpegdownload-0.2.0/com.example.ffmpegdownload-0.2.0.zip) | `ffmpeg-download/` |
+| YT Music | `com.example.ytmusic` | 0.8.0 | [com.example.ytmusic-0.8.0.zip](https://github.com/shido275/ext4/releases/download/com.example.ytmusic-0.8.0/com.example.ytmusic-0.8.0.zip) | `yt-music/` |
+| Archive Music | `com.example.archivemusic` | 0.1.0 | [com.example.archivemusic-0.1.0.zip](https://github.com/shido275/ext4/releases/download/com.example.archivemusic-0.1.0/com.example.archivemusic-0.1.0.zip) | `archive-music/` |
+
+## Add the repo in Caye
+
+Add `shido275/ext4` in Caye, or paste `https://raw.githubusercontent.com/shido275/ext4/main/index.json`.
+
+`index.json` lists each release: plugin ID, version, package URL, SHA-256 digest, SDK range, release notes, description and icon. Each package is a `.zip` release asset in this repo, and Caye checks it against the digest.
+
+## Layout
+
+- `index.json`: the catalog for all plugins in this repo.
+- `ffmpeg-download/`, `yt-music/`, `archive-music/`: the source of each plugin (`manifest.json`, `backend.js`, `assets/`, `LICENSE`, `README.md`, `package.json`).
+- GitHub Releases: one release per plugin version, with the installable `.zip` as its asset. The FFMPEG Download package also holds the bundled FFmpeg programs in `bin/` (about 33 MB unpacked). `bin/` is not in git.

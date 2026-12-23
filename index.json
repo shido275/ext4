@@ -1,0 +1,48 @@
+{
+  "publisher": "Community Author",
+  "releases": [
+    {
+      "pluginId": "com.example.ffmpegdownload",
+      "name": "FFMPEG Download",
+      "version": "0.2.0",
+      "url": "https://github.com/shido275/ext4/releases/download/com.example.ffmpegdownload-0.2.0/com.example.ffmpegdownload-0.2.0.zip",
+      "digest": "094b2cd3adbd3c6907b0f739ec28ce4f4809d1af7f9ef75e05597e5bdedaa4a6",
+      "publisher": "Community Author",
+      "sdk": "^1.0.0",
+      "notes": "Version 0.2.0: FFmpeg is now bundled. The plugin ships its own FFmpeg programs for Windows (x64, ARM64), Linux (x64, ARM64) and macOS (Intel, Apple silicon), so users do not need to install FFmpeg. Each tool uses the binary for the server's OS and CPU, and Caye verifies its SHA-256 hash before use.",
+      "description": "Downloads music from YouTube Music, encodes it with FFmpeg, and tags it with MusicBrainz and Discogs metadata. Choose MP3, M4A or FLAC, and get cover art and tags in every file.",
+      "tags": [
+        "music",
+        "download"
+      ],
+      "icon": "https://raw.githubusercontent.com/shido275/ext4/main/ffmpeg-download/assets/icon.svg"
+    },
+    {
+      "pluginId": "com.example.ytmusic",
+      "name": "YT Music",
+      "version": "0.8.0",
+      "url": "https://github.com/shido275/ext4/releases/download/com.example.ytmusic-0.8.0/com.example.ytmusic-0.8.0.zip",
+      "digest": "978456c67004d55dbf24ca3f40e12dd169432cf43b0d0f7388ddd7150d0791cf",
+      "publisher": "Community Author",
+      "sdk": "^1.0.0",
+      "notes": "YT Music artist pages now show a Discography section with the artist's Albums and Singles & EPs from YouTube Music, with a Show all button for long lists. Album cards open the YouTube Music album page. YT Music no longer appears in Search; its catalogs stay in Discover.",
+      "description": "Streams music and music videos from YouTube Music. Browse new releases, songs, artists, and music videos; open albums with track lists; play audio and video in Caye; sign in with your own Google account.",
+      "tags": [
+        "music",
+        "stream"
+      ],
+      "icon": "https://raw.githubusercontent.com/shido275/ext4/main/yt-music/assets/icon.svg"
+    },
+    {
+      "pluginId": "com.example.archivemusic",
+      "name": "Archive Music",
+      "version": "0.1.0",
+      "url": "https://github.com/shido275/ext4/releases/download/com.example.archivemusic-0.1.0/com.example.archivemusic-0.1.0.zip",
+      "digest": "4844d20bb895807ad2681670f26df90e350770b549cec4c5548d2310cd39c160",
+      "publisher": "Community Author",
+      "sdk": "^1.0.0",
+      "notes": "First version: searches archive.org for music and lists direct audio downloads.",
+      "description": "Searches Internet Archive for music, reads song and album details, and offers direct audio downloads."
+    }
+  ]
+}
