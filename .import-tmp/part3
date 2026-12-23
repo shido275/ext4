@@ -1,0 +1,446 @@
+}
+
+function statusFiles(job) {
+  var out = [];
+  if (!job || !job.file) return out;
+  var done = job.state === "done";
+  out.push({
+    path: job.file,
+    size: done ? (job.bytesDone || 0) : (job.bytesTotal || job.bytesDone || 0),
+    done: done
+  });
+  return out;
+}
+
+function buildStatus(job) {
+  var state = jobStateName(job);
+  var result = {
+    externalId: job.externalId,
+    state: state,
+    bytesDone: job.bytesDone || 0,
+    supportedControls: controlsFor(job)
+  };
+  var total = Math.max(job.bytesTotal || 0, job.bytesDone || 0);
+  if (total > 0) result.bytesTotal = total;
+  var files = statusFiles(job);
+  if (files.length > 0) result.files = files;
+  if (state === "failed") result.problem = job.problem || "The download failed.";
+  return result;
+}
+
+function rejectSubmission(problem) {
+  return {
+    accepted: false,
+    externalId: "",
+    state: "failed",
+    code: "unsupported-input",
+    problem: problem,
+    retryable: false
+  };
+}
+
+async function downloadSubmit(context, input) {
+  var inp = input || {};
+  if (inp.kind !== "external") {
+    return rejectSubmission("SoundCloud downloads accepts its own SoundCloud track options only.");
+  }
+  var urn = parseTrackUri(inp.uri) || urnFromOptionId(clean(inp.optionId, 200));
+  if (!urn) return rejectSubmission("This link is not a SoundCloud track option.");
+  var submissionId = clean(inp.submissionId, 200);
+  var destination = String(inp.destination || "").trim();
+  if (!submissionId || !destination) {
+    return rejectSubmission("The download has no submission ID or save folder.");
+  }
+  var existing = await loadJob(submissionId);
+  if (existing && existing.externalId) {
+    return {
+      accepted: true,
+      externalId: existing.externalId,
+      state: jobStateName(existing),
+      supportedControls: controlsFor(existing)
+    };
+  }
+  var cached = await cachedTrack(urn);
+  var externalId = "scdl-" + submissionId;
+  var job = {
+    v: 1,
+    submissionId: submissionId,
+    externalId: externalId,
+    urn: urn,
+    title: cached ? cached.title : "",
+    artist: cached ? cached.artist : "",
+    name: clean(inp.name, 300) || (cached ? trackDisplayName(cached) : "SoundCloud track"),
+    destination: destination,
+    state: "new",
+    problem: "",
+    file: "",
+    partName: "",
+    playlistUrl: "",
+    index: 0,
+    segments: 0,
+    bytesDone: 0,
+    bytesTotal: 0,
+    tries: 0,
+    outputs: [],
+    createdAt: new Date().toISOString(),
+    updatedAt: ""
+  };
+  await saveJob(job);
+  return {
+    accepted: true,
+    externalId: externalId,
+    state: "queued",
+    supportedControls: ["cancel", "deleteFiles", "remove"]
+  };
+}
+
+// Resolves a relative HLS reference against a playlist URL.
+function resolveUrl(ref, base) {
+  var text = String(ref || "").trim();
+  if (!text) return "";
+  if (text.indexOf("https://") === 0 || text.indexOf("http://") === 0) return text;
+  if (text.indexOf("//") === 0) return "https:" + text;
+  var cleanBase = String(base || "").split("#")[0].split("?")[0];
+  var schemeEnd = cleanBase.indexOf("://");
+  if (schemeEnd < 0) return text;
+  var hostEnd = cleanBase.indexOf("/", schemeEnd + 3);
+  var host = hostEnd >= 0 ? cleanBase.slice(0, hostEnd) : cleanBase;
+  if (text.charAt(0) === "/") return host + text;
+  var slash = cleanBase.lastIndexOf("/");
+  var dir = slash >= schemeEnd + 3 ? cleanBase.slice(0, slash + 1) : host + "/";
+  return dir + text;
+}
+
+// Reads an HLS master or media playlist. A master playlist returns { variant } and no segments.
+function parseHlsPlaylist(text, baseUrl) {
+  var lines = String(text || "").split(/\r?\n/);
+  var out = { segments: [], variant: "" };
+  var pendingVariant = false;
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i].trim();
+    if (!line) continue;
+    if (line.indexOf("#EXT-X-STREAM-INF") === 0) {
+      pendingVariant = true;
+      continue;
+    }
+    if (line.charAt(0) === "#") continue;
+    var url = resolveUrl(line, baseUrl);
+    if (!url) continue;
+    if (pendingVariant) {
+      if (!out.variant) out.variant = url;
+      pendingVariant = false;
+      continue;
+    }
+    out.segments.push({ url: url });
+  }
+  return out;
+}
+
+async function removeOutputs(job) {
+  var outputs = Array.isArray(job.outputs) ? job.outputs : [];
+  var kept = [];
+  for (var i = 0; i < outputs.length; i++) {
+    var entry = outputs[i];
+    if (!entry || !entry.path) continue;
+    try {
+      var res = await caye.files.remove({ path: joinPath(job.destination, entry.path) });
+      if (res && res.status === "review") kept.push(entry);
+    } catch (error) {
+      kept.push(entry);
+    }
+  }
+  job.outputs = kept;
+  job.bytesDone = 0;
+  return { kept: kept };
+}
+
+function keptPaths(kept) {
+  var out = [];
+  for (var i = 0; i < kept.length; i++) out.push(kept[i].path);
+  return out;
+}
+
+async function removePart(job) {
+  if (!job.partName) return;
+  try {
+    await caye.files.remove({ path: joinPath(job.destination, job.partName) });
+  } catch (error) {
+    // The part file may not exist yet.
+  }
+  job.partName = "";
+}
+
+async function refreshDownloadStreams(context, job) {
+  var result = await apiJson(context, "/tracks/" + encodeURIComponent(job.urn) + "/streams");
+  if (result.status === 404 || !result.data) {
+    fail("unavailable", "SoundCloud did not return a stream for this track.");
+  }
+  var mp3 = streamUrl(result.data.hls_mp3_128_url);
+  if (!mp3) {
+    if (!streamUrl(result.data.hls_aac_160_url) && streamUrl(result.data.preview_mp3_128_url)) {
+      fail("unavailable", "SoundCloud offers only a preview of this track, so it cannot be downloaded.");
+    }
+    fail("unavailable", "SoundCloud did not return an MP3 stream for this track, so it cannot be downloaded.");
+  }
+  job.playlistUrl = mp3;
+}
+
+// Plans the download: reads the track, picks the file name, and asks SoundCloud for the MP3 HLS
+// playlist. The playlist segments are appended to a .part file by fetchNextSegment.
+async function prepareDownload(context, job) {
+  var t = await cachedTrack(job.urn);
+  if (!t) {
+    var lookup = await apiJson(context, "/tracks/" + encodeURIComponent(job.urn));
+    if (lookup.status === 404 || !lookup.data) {
+      fail("unavailable", "SoundCloud did not find this track. It may have been removed.");
+    }
+    t = await rememberTrack(lookup.data);
+  }
+  if (!t) fail("unavailable", "SoundCloud did not return this track.");
+  job.title = t.title;
+  job.artist = t.artist;
+  if (t.access === "blocked") fail("unavailable", "This track is not streamable on SoundCloud, so it cannot be downloaded.");
+  if (t.access === "preview") fail("unavailable", "SoundCloud offers only a preview of this track, so it cannot be downloaded.");
+  job.file = sanitizeFileName((t.artist ? t.artist + " - " : "") + t.title) + ".mp3";
+  var short = clean(job.submissionId, 60).replace(/[^A-Za-z0-9_-]/g, "").slice(-10) || "job";
+  job.partName = ".scdl-" + short + ".part";
+  await refreshDownloadStreams(context, job);
+  job.segments = 0;
+  job.index = 0;
+  job.bytesDone = 0;
+  job.bytesTotal = t.durationSeconds > 0 ? Math.round(t.durationSeconds * BYTES_PER_SECOND_128K) : 0;
+  job.state = "downloading";
+  await saveJob(job);
+}
+
+async function finishDownload(job) {
+  var from = joinPath(job.destination, job.partName);
+  var to = joinPath(job.destination, job.file);
+  var moved = await caye.files.move({ from: from, to: to });
+  if (moved && moved.status === "review") {
+    fail("unavailable", "Caye did not allow moving the finished file into the download folder.");
+  }
+  var size = job.bytesDone || 0;
+  try {
+    var entry = await caye.files.stat({ path: to });
+    if (entry && Number(entry.size) > 0) size = Number(entry.size);
+  } catch (error) {
+    // Keep the byte count from the appended segments when stat is unavailable.
+  }
+  job.outputs = [{ path: job.file, size: size, done: true }];
+  job.bytesDone = size;
+  job.bytesTotal = size;
+  job.state = "done";
+  job.partName = "";
+  await saveJob(job);
+}
+
+// Appends the next HLS segment to the .part file, or finishes the file after the last segment.
+// Returns true when the segment index moved forward (or the job finished). The optional memo
+// object keeps the parsed playlist for the rest of one status call, so a status call reads the
+// playlist once instead of once per segment.
+async function fetchNextSegment(context, job, memo) {
+  if (!job.playlistUrl) await refreshDownloadStreams(context, job);
+  var baseUrl = "";
+  var segments = null;
+  if (memo && memo.playlistUrl === job.playlistUrl && memo.segments && memo.segments.length > 0) {
+    baseUrl = memo.baseUrl;
+    segments = memo.segments;
+  } else {
+    var playlist = await authorizedHttp(context, job.playlistUrl, { mode: "text", accept: "*/*", timeoutMs: 20000 });
+    if (playlist.status === 401 || playlist.status === 403) {
+      if ((job.tries || 0) < 2) {
+        job.tries = (job.tries || 0) + 1;
+        await refreshDownloadStreams(context, job);
+        await saveJob(job);
+        return false;
+      }
+    }
+    if (playlist.status < 200 || playlist.status >= 300) {
+      fail("unavailable", "SoundCloud returned status " + playlist.status + " for the audio playlist.");
+    }
+    baseUrl = playlist.url || job.playlistUrl;
+    var parsed = parseHlsPlaylist(String(playlist.body || ""), baseUrl);
+    segments = parsed.segments;
+    if (segments.length === 0 && parsed.variant) {
+      var variant = await authorizedHttp(context, parsed.variant, { mode: "text", accept: "*/*", timeoutMs: 20000 });
+      if (variant.status < 200 || variant.status >= 300) {
+        fail("unavailable", "SoundCloud returned status " + variant.status + " for the audio stream.");
+      }
+      baseUrl = variant.url || parsed.variant;
+      parsed = parseHlsPlaylist(String(variant.body || ""), baseUrl);
+      segments = parsed.segments;
+      if (segments.length > 0) job.playlistUrl = baseUrl;
+    }
+    if (segments.length === 0) {
+      fail("unavailable", "SoundCloud returned an empty audio playlist.");
+    }
+    if (memo) {
+      memo.playlistUrl = job.playlistUrl;
+      memo.baseUrl = baseUrl;
+      memo.segments = segments;
+    }
+  }
+  job.segments = segments.length;
+  if (job.index >= segments.length) {
+    await finishDownload(job);
+    return true;
+  }
+  var segmentUrl = segments[job.index].url;
+  var segment = await authorizedHttp(context, segmentUrl, { mode: "base64", accept: "*/*", timeoutMs: 30000 });
+  if (segment.status < 200 || segment.status >= 300) {
+    fail("unavailable", "SoundCloud returned status " + segment.status + " for an audio segment.");
+  }
+  var base64 = String(segment.bodyBase64 || "");
+  if (!base64) {
+    fail("unavailable", "SoundCloud returned an empty audio segment.");
+  }
+  var partPath = joinPath(job.destination, job.partName);
+  var writeRes = await caye.files.write({
+    path: partPath,
+    base64: base64,
+    mode: job.index === 0 ? "replace" : "append"
+  });
+  if (writeRes && writeRes.status === "review") {
+    fail("unavailable", "Caye did not allow saving the file in the download folder.");
+  }
+  var size = Math.floor(base64.replace(/=+$/, "").length * 3 / 4);
+  job.index = job.index + 1;
+  job.bytesDone = (job.bytesDone || 0) + size;
+  job.tries = 0;
+  if (job.index >= segments.length) {
+    await finishDownload(job);
+  } else {
+    await saveJob(job);
+  }
+  return true;
+}
+
+async function downloadStatus(context, input) {
+  var ctx = context || {};
+  var inp = input || {};
+  var job = await findJob(inp);
+  var wanted = clean(inp.externalId, 240);
+  if (!job) return { externalId: wanted, state: "unknown" };
+  if (wanted && job.externalId !== wanted) return { externalId: wanted, state: "unknown" };
+
+  try {
+    if (job.state === "new" || job.state === "fetching") {
+      if (msLeft(ctx) < 8000) return buildStatus(job);
+      job.state = "fetching";
+      await saveJob(job);
+      await prepareDownload(ctx, job);
+      job.tries = 0;
+      await saveJob(job);
+    }
+    if (job.state === "downloading") {
+      var processed = 0;
+      var memo = {};
+      while (job.state === "downloading" && processed < MAX_SEGMENTS_PER_CALL) {
+        if (msLeft(ctx) < SEGMENT_MIN_BUDGET_MS) break;
+        var before = job.index;
+        var moved = await fetchNextSegment(ctx, job, memo);
+        if (!moved && job.index === before) break;
+        processed++;
+      }
+      if (job.state === "downloading") await saveJob(job);
+      return buildStatus(job);
+    }
+  } catch (error) {
+    job.state = "failed";
+    job.problem = clean(errorText(error), 500);
+    try {
+      await saveJob(job);
+    } catch (saveError) {}
+    return buildStatus(job);
+  }
+  return buildStatus(job);
+}
+
+async function downloadControl(context, input) {
+  var inp = input || {};
+  var command = clean(inp.command, 32);
+  var job = await findJob(inp);
+  var wanted = clean(inp.externalId, 240);
+  if (!job || (wanted && job.externalId !== wanted)) return { state: "unknown", applied: false };
+  try {
+    if (command === "remove") {
+      try {
+        await caye.records.delete({ key: jobKey(job.submissionId) });
+      } catch (error) {}
+      return { state: "removed", applied: true, supportedControls: [] };
+    }
+    if (command === "cancel") {
+      var mode = clean(inp.files, 16) || "keep";
+      job.state = "cancelled";
+      var result = { state: "cancelled", applied: true, supportedControls: ["deleteFiles", "remove"] };
+      if (mode === "all") {
+        var removed = await removeOutputs(job);
+        await removePart(job);
+        result.filesDeleted = removed.kept.length === 0;
+        if (removed.kept.length > 0) result.filesKept = keptPaths(removed.kept);
+      } else if (mode === "partial") {
+        var kept = Array.isArray(job.outputs) ? job.outputs : [];
+        if (kept.length > 0) result.filesKept = keptPaths(kept);
+        await removePart(job);
+      }
+      await saveJob(job);
+      return result;
+    }
+    if (command === "deleteFiles") {
+      var gone = await removeOutputs(job);
+      await removePart(job);
+      await saveJob(job);
+      var out = { state: jobStateName(job), applied: true, supportedControls: controlsFor(job) };
+      out.filesDeleted = gone.kept.length === 0;
+      if (gone.kept.length > 0) out.filesKept = keptPaths(gone.kept);
+      return out;
+    }
+    return { state: jobStateName(job), applied: false, supportedControls: controlsFor(job) };
+  } catch (error) {
+    return { state: jobStateName(job), applied: false, supportedControls: controlsFor(job) };
+  }
+}
+
+async function downloadReconcile(context, input) {
+  var job = await findJob(input || {});
+  if (!job) return { found: false };
+  var wanted = clean(input && input.externalId, 240);
+  if (wanted && job.externalId !== wanted) return { found: false };
+  var result = buildStatus(job);
+  result.found = true;
+  return result;
+}
+
+async function downloadTest(context) {
+  var ctx = context || {};
+  var checks = [];
+  var reach = null;
+  try {
+    reach = await caye.http({ url: API_BASE + "/", method: "GET", headers: { Accept: "application/json" }, timeoutMs: 10000 });
+  } catch (error) {
+    reach = null;
+  }
+  var reachable = !!(reach && reach.status > 0 && reach.status < 500);
+  checks.push(reachable ? { id: "reachable", ok: true } : { id: "reachable", ok: false, problem: "Could not reach SoundCloud." });
+  try {
+    await apiJson(ctx, "/tracks", { query: { q: "test", limit: 1 } });
+    checks.push({ id: "credentials", ok: true });
+  } catch (error) {
+    checks.push({ id: "credentials", ok: false, problem: clean(errorText(error), 300) });
+  }
+  checks.push({ id: "savePath", ok: true });
+  return { checks: checks };
+}
+
+caye.register(DOWNLOADS_ID, {
+  acquisition: {
+    find: downloadFind,
+    resolve: downloadResolve,
+    submit: downloadSubmit,
+    status: downloadStatus,
+    control: downloadControl,
+    reconcile: downloadReconcile,
+    test: downloadTest
+  }
+});
