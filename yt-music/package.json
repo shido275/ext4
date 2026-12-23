@@ -1,0 +1,12 @@
+{
+  "name": "com.example.ytmusic",
+  "version": "0.1.0",
+  "description": "Streams songs from YouTube Music. Search for tracks, read song details, play audio in Caye, and sign in with your Google account.",
+  "main": "backend.js",
+  "scripts": {
+    "dev": "caye package dev",
+    "test": "caye package test",
+    "pack": "caye package pack",
+    "share": "caye package share"
+  }
+}
