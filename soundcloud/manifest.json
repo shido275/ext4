@@ -9,7 +9,7 @@
     "stream",
     "download"
   ],
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "sdk": "1.0.0",
   "backend": "backend.js",
@@ -150,7 +150,7 @@
       "kind": "text",
       "required": false,
       "label": "SoundCloud Client ID",
-      "hint": "Create a SoundCloud API app at soundcloud.com/you/apps (SoundCloud needs Artist Pro to register apps). Set the app's Redirect URI to your Caye server's /connection-auth address, for example http://localhost:3000/connection-auth. Paste the Client ID here. Save, then click Sign in.",
+      "hint": "Create a SoundCloud API app at soundcloud.com/you/apps (Artist Pro is required). Set its Redirect URI to <Caye address>/connection-auth, paste the Client ID here, save, and click Sign in.",
       "link": "https://soundcloud.com/you/apps"
     },
     {
@@ -161,5 +161,5 @@
       "hint": "Paste the Client Secret from the same SoundCloud app. SoundCloud requires it to exchange tokens. Caye keeps this connection field on your server."
     }
   ],
-  "releaseNotes": "First version: search SoundCloud tracks, sign in with OAuth, show liked songs on the Home shelf, play tracks in Caye, and download tracks as MP3 files."
+  "releaseNotes": "Version 0.1.1: Fixes the install error \"This file isn't a valid plugin package, or its signature doesn't match.\" Version 0.1.0 had a Client ID hint of 280 characters, which is over Caye's 200-character limit for a connection field hint. The hint is now shorter. The plugin code and permissions are unchanged."
 }
