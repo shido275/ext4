@@ -23,6 +23,11 @@ RAW = f"https://raw.githubusercontent.com/{REPO}/main"
 NOT_IN_PACKAGE = {"README.md", "package.json", ".gitignore"}
 
 
+def package_name(pid):
+    prefix = "com.example."
+    return pid[len(prefix):] if pid.startswith(prefix) else pid
+
+
 def gh(*args, check=True):
     print("+ gh", " ".join(args), flush=True)
     return subprocess.run(["gh", *args], check=check, text=True, capture_output=True)
@@ -95,7 +100,7 @@ def main():
         pid = manifest["id"]
         ver = manifest["version"]
         tag = f"{pid}-{ver}"
-        asset = f"{tag}.zip"
+        asset = f"{package_name(pid)}-{ver}.zip"
         url = f"https://github.com/{REPO}/releases/download/{tag}/{asset}"
         data = build_zip(folder)
         digest = hashlib.sha256(data).hexdigest()
@@ -103,6 +108,11 @@ def main():
         pos = next((i for i, r in enumerate(releases) if r.get("pluginId") == pid), None)
         current = releases[pos] if pos is not None else None
         assets = release_assets(tag)
+        if assets is not None:
+            for old in sorted(assets):
+                if old != asset and old.startswith("com.example.") and old.endswith(".zip"):
+                    r = gh("release", "delete-asset", tag, old, "--repo", REPO, "--yes", check=False)
+                    print(f"deleted old asset: {old}" if r.returncode == 0 else f"could not delete old asset: {old}")
         if current == entry and assets is not None and asset in assets:
             print(f"up to date: {tag}")
             continue

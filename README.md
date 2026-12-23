@@ -6,10 +6,10 @@ A Caye plugin repository with all our Caye plugins in one repo. Caye reads `inde
 
 | Plugin | Plugin ID | Version | Package | Source |
 | ------ | --------- | ------- | ------- | ------ |
-| FFMPEG Download | `com.example.ffmpegdownload` | 0.2.0 | [com.example.ffmpegdownload-0.2.0.zip](https://github.com/shido275/ext4/releases/download/com.example.ffmpegdownload-0.2.0/com.example.ffmpegdownload-0.2.0.zip) | `ffmpeg-download/` |
-| YT Music | `com.example.ytmusic` | 0.8.0 | [com.example.ytmusic-0.8.0.zip](https://github.com/shido275/ext4/releases/download/com.example.ytmusic-0.8.0/com.example.ytmusic-0.8.0.zip) | `yt-music/` |
-| Archive Music | `com.example.archivemusic` | 0.1.0 | [com.example.archivemusic-0.1.0.zip](https://github.com/shido275/ext4/releases/download/com.example.archivemusic-0.1.0/com.example.archivemusic-0.1.0.zip) | `archive-music/` |
-| SoundCloud | `com.example.soundcloud` | 0.1.0 | [com.example.soundcloud-0.1.0.zip](https://github.com/shido275/ext4/releases/download/com.example.soundcloud-0.1.0/com.example.soundcloud-0.1.0.zip) | `soundcloud/` |
+| FFMPEG Download | `com.example.ffmpegdownload` | 0.2.1 | [ffmpegdownload-0.2.1.zip](https://github.com/shido275/ext4/releases/download/com.example.ffmpegdownload-0.2.1/ffmpegdownload-0.2.1.zip) | `ffmpeg-download/` |
+| YT Music | `com.example.ytmusic` | 0.8.0 | [ytmusic-0.8.0.zip](https://github.com/shido275/ext4/releases/download/com.example.ytmusic-0.8.0/ytmusic-0.8.0.zip) | `yt-music/` |
+| Archive Music | `com.example.archivemusic` | 0.1.0 | [archivemusic-0.1.0.zip](https://github.com/shido275/ext4/releases/download/com.example.archivemusic-0.1.0/archivemusic-0.1.0.zip) | `archive-music/` |
+| SoundCloud | `com.example.soundcloud` | 0.1.0 | [soundcloud-0.1.0.zip](https://github.com/shido275/ext4/releases/download/com.example.soundcloud-0.1.0/soundcloud-0.1.0.zip) | `soundcloud/` |
 
 ## Add the repo in Caye
 
