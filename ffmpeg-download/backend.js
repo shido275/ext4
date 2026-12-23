@@ -14,8 +14,8 @@
 //
 // YouTube Music audio streams (googlevideo) now serve only small byte ranges, so
 // FFmpeg cannot read a track link directly. The plugin asks YouTube's HLS
-// manifest for the audio-only playlist and gives that playlist link to FFmpeg.
-// FFmpeg fetches the segments itself.
+// manifest for the audio-only playlist, downloads the playlist file, and passes
+// it to FFmpeg as an input handle. FFmpeg fetches the audio segments itself.
 //
 // The tools must be approved by an administrator before FFmpeg can run.
 
@@ -503,9 +503,9 @@ async function browseAlbum(context, browseId) {
   };
 }
 
-// Asks YouTube for the HLS master playlist of a track and returns the best audio-only playlist link.
-// FFmpeg reads that link directly. Returns "" when no audio stream is offered.
-async function audioPlaylistUrl(context, videoId) {
+// Asks YouTube for the HLS master playlist of a track, downloads the best audio-only
+// playlist, and returns its Handle ID. Returns "" when no audio stream is offered.
+async function audioPlaylistHandle(context, videoId) {
   var response = await httpCall({
     url: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
     method: "POST",
@@ -555,7 +555,10 @@ async function audioPlaylistUrl(context, videoId) {
       best = uri;
     }
   }
-  return best;
+  if (!best) return "";
+  var media = await httpCall({ url: best, headers: { "User-Agent": PRODUCER_UA }, mode: "handle", timeoutMs: 15000 });
+  if (!media || media.status < 200 || media.status >= 300 || !media.handle || !media.handle.id) return "";
+  return media.handle.id;
 }
 
 // ---------- Text matching ----------
@@ -978,11 +981,12 @@ function buildComment(track) {
   return clean(parts.join(" | "), 900);
 }
 
-// Values for the MP3 and FLAC tools: 16 values (source, output, 14 tags).
-function richValues(track, srcUrl, outPath) {
+// Values for the MP3 and FLAC tools: 16 values (output, cover codec, 14 tags).
+// The audio playlist and cover art travel as input handles.
+function richValues(track, outPath, coverCodec) {
   return {
-    t_src: srcUrl,
     t_out: outPath,
+    t_cover_fmt: coverCodec,
     t_title: "title=" + track.title,
     t_artist: "artist=" + track.artist,
     t_album: "album=" + track.album,
@@ -1000,12 +1004,12 @@ function richValues(track, srcUrl, outPath) {
   };
 }
 
-// Values for the M4A tool: 12 values (source, output, 10 iTunes tags).
-function appleValues(track, srcUrl, outPath) {
+// Values for the M4A tool: 12 values (output, cover codec, 10 iTunes tags).
+function appleValues(track, outPath, coverCodec) {
   var copyright = [track.label, track.catno].filter(Boolean).join(" · ");
   return {
-    t_src: srcUrl,
     t_out: outPath,
+    t_cover_fmt: coverCodec,
     t_title: "title=" + track.title,
     t_artist: "artist=" + track.artist,
     t_album: "album=" + track.album,
@@ -1401,8 +1405,10 @@ function ffmpegProblem(run) {
 async function fetchImageHandle(url) {
   if (!url || url.indexOf("https://") !== 0) return null;
   var res = await httpCall({ url: url, mode: "handle", timeoutMs: COVER_TIMEOUT_MS });
-  if (res && res.status >= 200 && res.status < 300 && res.handle && res.handle.id) return res.handle;
-  return null;
+  if (!(res && res.status >= 200 && res.status < 300 && res.handle && res.handle.id)) return null;
+  // Staged input files have no filename extension, so FFmpeg needs the cover codec.
+  var type = String((res.headers && res.headers["content-type"]) || "").toLowerCase();
+  return { id: res.handle.id, codec: type.indexOf("png") >= 0 ? "png" : "mjpeg" };
 }
 
 // Runs one encode step. Returns true when the track index moved forward.
@@ -1421,8 +1427,8 @@ async function encodeNext(context, job) {
   job.tries = (job.tries || 0) + 1;
   await saveJob(job);
 
-  var srcUrl = await audioPlaylistUrl(context, track.videoId);
-  if (!srcUrl) {
+  var srcHandle = await audioPlaylistHandle(context, track.videoId);
+  if (!srcHandle) {
     fail("unavailable", "YouTube Music did not give an audio stream for \"" + track.title + "\".");
   }
   var cover = await fetchImageHandle(plan.coverUrl);
@@ -1438,13 +1444,13 @@ async function encodeNext(context, job) {
 
   var outPath = joinPath(job.destination, track.file);
   var values = format.tags === "apple"
-    ? appleValues(track, srcUrl, outPath)
-    : richValues(track, srcUrl, outPath);
+    ? appleValues(track, outPath, cover.codec)
+    : richValues(track, outPath, cover.codec);
   var run = null;
   try {
     run = await caye.tool.run({
       name: format.tool,
-      inputs: { cover: cover.id },
+      inputs: { src: srcHandle, cover: cover.id },
       values: values
     });
   } catch (error) {
