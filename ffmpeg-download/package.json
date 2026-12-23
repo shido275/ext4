@@ -1,0 +1,12 @@
+{
+  "name": "com.example.ffmpegdownload",
+  "version": "0.2.0",
+  "description": "Downloads music from YouTube Music, encodes it with FFmpeg, and tags it with MusicBrainz and Discogs metadata.",
+  "main": "backend.js",
+  "scripts": {
+    "dev": "caye package dev",
+    "test": "caye package test",
+    "pack": "caye package pack",
+    "share": "caye package share"
+  }
+}
