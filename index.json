@@ -4,12 +4,12 @@
     {
       "pluginId": "com.example.ffmpegdownload",
       "name": "FFMPEG Download",
-      "version": "0.2.0",
-      "url": "https://github.com/shido275/ext4/releases/download/com.example.ffmpegdownload-0.2.0/com.example.ffmpegdownload-0.2.0.zip",
-      "digest": "576c8d10b095e36577d963fbbd5e28b72d2d5f60b77acce314a8c0c9e9f1aa91",
+      "version": "0.2.1",
+      "url": "https://github.com/shido275/ext4/releases/download/com.example.ffmpegdownload-0.2.1/com.example.ffmpegdownload-0.2.1.zip",
+      "digest": "fca85304c4a104a6cceb7803d395a4696a452b20276e25c3f96a2d4ffa5e06f3",
       "publisher": "Community Author",
       "sdk": "^1.0.0",
-      "notes": "Version 0.2.0: FFmpeg is now bundled. The plugin ships its own FFmpeg programs for Windows (x64, ARM64), Linux (x64, ARM64) and macOS (Intel, Apple silicon), so users do not need to install FFmpeg. Each tool uses the binary for the server's OS and CPU, and Caye verifies its SHA-256 hash before use.",
+      "notes": "Version 0.2.1: Fixes the error \"FFmpeg could not run: Host request was denied or unavailable\". The plugin now downloads the YouTube audio playlist and passes it to FFmpeg as a local input file, so long playlist links never go through the tool value list. Cover art is also passed as an input file and FFmpeg fetches the audio segments over HTTPS. The tool arguments changed, so the administrator must approve the three FFmpeg tools again after the update.",
       "description": "Downloads music from YouTube Music, encodes it with FFmpeg, and tags it with MusicBrainz and Discogs metadata. Choose MP3, M4A or FLAC, and get cover art and tags in every file.",
       "tags": [
         "music",
