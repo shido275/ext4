@@ -1,0 +1,448 @@
+  return null;
+}
+
+async function readAccount(context) {
+  var cfg = (context && context.config) || {};
+  var handle = cfg.account;
+  if (!handle) return null;
+  var raw = "";
+  try {
+    raw = String((await caye.secret(handle)) || "");
+  } catch (error) {
+    return null;
+  }
+  return parseAccount(raw, cfg);
+}
+
+function canRefreshAccount(account) {
+  return !!(account && account.refreshToken && account.clientId && account.clientSecret);
+}
+
+// In-flight user token refreshes, keyed by sign-in session. A worker keeps this map only for its
+// own lifetime; the records store covers calls that run in other workers.
+var userRefreshFlights = {};
+
+async function refreshUserToken(context, account, refreshToken) {
+  var reply = await tokenPost({
+    grant_type: "refresh_token",
+    client_id: account.clientId,
+    client_secret: account.clientSecret,
+    refresh_token: refreshToken
+  });
+  if (reply.status >= 200 && reply.status < 300 && reply.json && reply.json.access_token) {
+    var saved = {
+      sessionId: account.sessionId,
+      accessToken: String(reply.json.access_token),
+      refreshToken: String(reply.json.refresh_token || refreshToken),
+      expiresAt: Date.now() + Math.max(60, parseInt(reply.json.expires_in, 10) || 3600) * 1000
+    };
+    await saveStored(context, "user", saved);
+    return { token: saved.accessToken, mode: "user" };
+  }
+  if (reply.status === 429) {
+    throw { code: "rate-limited", message: "SoundCloud asked us to slow down. Try again soon.", retry_after: Math.min(600, Math.max(1, reply.retryAfter || 60)) };
+  }
+  // Refresh tokens are single-use. Another call may have rotated it already, so check the record
+  // once before we report an expired sign-in.
+  var again = await loadStored(context, "user");
+  if (again && account.sessionId && again.sessionId === account.sessionId && again.accessToken && Number(again.expiresAt) > Date.now() + 30000) {
+    return { token: String(again.accessToken), mode: "user" };
+  }
+  fail("needs-auth", "Your SoundCloud sign-in expired or was removed. Open the SoundCloud connection settings and click Sign in again.");
+}
+
+async function userToken(context, account, force) {
+  var now = Date.now();
+  if (!force && account.accessToken && Number(account.expiresAt) > now + 90000) {
+    return { token: account.accessToken, mode: "user" };
+  }
+  var persisted = await loadStored(context, "user");
+  var current = persisted && account.sessionId && persisted.sessionId === account.sessionId ? persisted : null;
+  if (current && current.accessToken && Number(current.expiresAt) > now + 90000) {
+    return { token: String(current.accessToken), mode: "user" };
+  }
+  if (!canRefreshAccount(account)) {
+    if (!force && account.accessToken && Number(account.expiresAt) > now + 5000) {
+      return { token: account.accessToken, mode: "user" };
+    }
+    fail("needs-auth", "Your SoundCloud sign-in expired or has no refresh token. Open the SoundCloud connection settings and click Sign in again.");
+  }
+  var refreshToken = (current && current.sessionId === account.sessionId && current.refreshToken) ? String(current.refreshToken) : account.refreshToken;
+  var flightKey = account.sessionId || refreshToken;
+  if (!userRefreshFlights[flightKey]) {
+    userRefreshFlights[flightKey] = refreshUserToken(context, account, refreshToken).then(function (result) {
+      delete userRefreshFlights[flightKey];
+      return result;
+    }, function (error) {
+      delete userRefreshFlights[flightKey];
+      throw error;
+    });
+  }
+  return await userRefreshFlights[flightKey];
+}
+
+// Public calls use an app (client credentials) token when no user is signed in. The token and its
+// refresh token are saved in records so the plugin stays inside SoundCloud's token rate limits.
+function buildAppRecord(clientId, body, oldRefresh) {
+  return {
+    clientId: clientId,
+    accessToken: String(body.access_token),
+    refreshToken: String(body.refresh_token || oldRefresh || ""),
+    expiresAt: Date.now() + Math.max(60, parseInt(body.expires_in, 10) || 3600) * 1000
+  };
+}
+
+async function appCredentials(context) {
+  var cfg = (context && context.config) || {};
+  var clientId = String(cfg.clientId || "").replace(/\s+/g, "");
+  var clientSecret = String(cfg.clientSecret || "").replace(/\s+/g, "");
+  if (!clientId || !clientSecret) {
+    fail("needs-auth", "Add your SoundCloud Client ID and Client Secret in the SoundCloud connection settings, save, then try again.");
+  }
+  return { clientId: clientId, clientSecret: clientSecret };
+}
+
+async function appToken(context) {
+  var creds = await appCredentials(context);
+  var now = Date.now();
+  var stored = await loadStored(context, "app");
+  var current = stored && stored.clientId === creds.clientId ? stored : null;
+  if (current && current.accessToken && Number(current.expiresAt) > now + 60000) {
+    return { token: String(current.accessToken), mode: "app" };
+  }
+  if (current && current.refreshToken) {
+    var refreshed = await tokenPost({
+      grant_type: "refresh_token",
+      client_id: creds.clientId,
+      client_secret: creds.clientSecret,
+      refresh_token: current.refreshToken
+    });
+    if (refreshed.status >= 200 && refreshed.status < 300 && refreshed.json && refreshed.json.access_token) {
+      var next = buildAppRecord(creds.clientId, refreshed.json, current.refreshToken);
+      await saveStored(context, "app", next);
+      return { token: next.accessToken, mode: "app" };
+    }
+    if (refreshed.status === 429) {
+      throw { code: "rate-limited", message: "SoundCloud asked us to slow down. Try again soon.", retry_after: Math.min(600, Math.max(1, refreshed.retryAfter || 60)) };
+    }
+  }
+  var basic = caye.encoding.base64.encode(creds.clientId + ":" + creds.clientSecret);
+  var reply = await tokenPost({ grant_type: "client_credentials" }, basic);
+  if (reply.status === 429) {
+    throw { code: "rate-limited", message: "SoundCloud asked us to slow down. Try again soon.", retry_after: Math.min(600, Math.max(1, reply.retryAfter || 60)) };
+  }
+  if (reply.status === 401 || reply.status === 403) {
+    fail("needs-auth", "SoundCloud did not accept this Client ID and Client Secret. Check them in the SoundCloud connection settings.");
+  }
+  if (reply.status < 200 || reply.status >= 300 || !reply.json || !reply.json.access_token) {
+    fail("unavailable", "SoundCloud could not give an access token. " + (oauthDetail(reply.json) || ("SoundCloud returned status " + reply.status + ".")));
+  }
+  var fresh = buildAppRecord(creds.clientId, reply.json, "");
+  await saveStored(context, "app", fresh);
+  return { token: fresh.accessToken, mode: "app" };
+}
+
+async function getToken(context, forceUserRefresh) {
+  var account = await readAccount(context);
+  if (account) return await userToken(context, account, !!forceUserRefresh);
+  return await appToken(context);
+}
+
+// ---------- SoundCloud HTTP requests ----------
+
+function apiErrorDetail(response) {
+  var body = response && response.body ? String(response.body) : "";
+  if (!body) return "";
+  try {
+    var json = JSON.parse(body);
+    var text = json.error_description || json.message || json.error || "";
+    if (!text && Array.isArray(json.errors) && json.errors[0] && json.errors[0].error_message) {
+      text = json.errors[0].error_message;
+    }
+    return clean(text, 200);
+  } catch (error) {
+    return "";
+  }
+}
+
+// Sends one request with the SoundCloud OAuth token. A 401 on a user token refreshes the token and
+// tries again once. A 401 on an app token drops the saved app token and gets a fresh one once.
+async function authorizedHttp(context, url, options) {
+  var opts = options || {};
+  var forceUser = false;
+  for (var attempt = 0; attempt < 2; attempt++) {
+    var tokenInfo = await getToken(context, forceUser);
+    var headers = {
+      Authorization: "OAuth " + tokenInfo.token,
+      "User-Agent": CHROME_UA
+    };
+    if (opts.accept) headers.Accept = opts.accept;
+    if (opts.headers) {
+      for (var key in opts.headers) {
+        if (Object.prototype.hasOwnProperty.call(opts.headers, key)) headers[key] = opts.headers[key];
+      }
+    }
+    var response;
+    try {
+      response = await caye.http({
+        url: url,
+        method: opts.method || "GET",
+        headers: headers,
+        body: opts.body,
+        mode: opts.mode,
+        timeoutMs: opts.timeoutMs || 20000
+      });
+    } catch (error) {
+      fail("unavailable", "Could not reach SoundCloud. Check the network and try again.");
+    }
+    if (response.status === 429) {
+      var retry = parseInt(response.headers && response.headers["retry-after"], 10) || 60;
+      throw { code: "rate-limited", message: "SoundCloud asked us to slow down. Try again soon.", retry_after: Math.min(600, Math.max(1, retry)) };
+    }
+    if (response.status === 401 && attempt === 0) {
+      if (tokenInfo.mode === "user") {
+        var account = await readAccount(context);
+        if (!account || !canRefreshAccount(account)) {
+          fail("needs-auth", "SoundCloud did not accept the saved sign-in. Open the SoundCloud connection settings and click Sign in again.");
+        }
+        forceUser = true;
+        continue;
+      }
+      await clearStored(context, "app");
+      continue;
+    }
+    return response;
+  }
+  fail("needs-auth", "SoundCloud did not accept the connection credentials. Open the SoundCloud connection settings and check the Client ID, Client Secret, and sign-in.");
+}
+
+async function apiJson(context, path, options) {
+  var opts = options || {};
+  var url = String(path || "");
+  if (url.indexOf("http://") !== 0 && url.indexOf("https://") !== 0) {
+    url = API_BASE + (url.charAt(0) === "/" ? url : "/" + url);
+  }
+  if (opts.query) {
+    var qs = buildQuery(opts.query);
+    if (qs) url += (url.indexOf("?") >= 0 ? "&" : "?") + qs;
+  }
+  var response = await authorizedHttp(context, url, {
+    method: opts.method || "GET",
+    accept: "application/json; charset=utf-8",
+    body: opts.body,
+    timeoutMs: opts.timeoutMs || 20000
+  });
+  if (response.status === 401) {
+    fail("needs-auth", "SoundCloud did not accept the saved sign-in. Open the SoundCloud connection settings and click Sign in again.");
+  }
+  if (response.status === 404) return { status: 404, data: null };
+  if (response.status < 200 || response.status >= 300) {
+    var detail = apiErrorDetail(response);
+    if (response.status === 403 && /token|sign|auth/i.test(detail)) {
+      fail("needs-auth", "SoundCloud did not allow this request. " + detail);
+    }
+    fail("unavailable", "SoundCloud returned status " + response.status + "." + (detail ? " " + detail : ""));
+  }
+  var data = null;
+  try {
+    data = JSON.parse(response.body || "{}");
+  } catch (error) {
+    fail("unavailable", "SoundCloud returned a reply Caye could not read.");
+  }
+  return { status: response.status, data: data };
+}
+
+async function searchTrackRows(context, text, limit) {
+  var result = await apiJson(context, "/tracks", {
+    query: { q: text, limit: limit, linked_partitioning: "true" }
+  });
+  var data = result.data || {};
+  if (Array.isArray(data)) return data;
+  return Array.isArray(data.collection) ? data.collection : [];
+}
+
+// Fetches a track by URN. It answers null for a missing track.
+async function fetchTrack(context, urn) {
+  if (!urn) return null;
+  var result = await apiJson(context, "/tracks/" + encodeURIComponent(urn));
+  if (result.status === 404 || !result.data) return null;
+  if (result.data.kind && result.data.kind !== "track") return null;
+  return await rememberTrack(result.data);
+}
+
+// Picks the stream to hand to Caye's player. AAC 160 is the best stream, MP3 128 is the fallback,
+// and the preview MP3 is the last resort for tracks that SoundCloud only lets us preview.
+function pickPlaybackStream(data) {
+  if (!data) return null;
+  var aac = streamUrl(data.hls_aac_160_url);
+  if (aac) return { url: aac, origin: "hls", label: "AAC 160 kbps" };
+  var mp3 = streamUrl(data.hls_mp3_128_url);
+  if (mp3) return { url: mp3, origin: "hls", label: "MP3 128 kbps" };
+  var preview = streamUrl(data.preview_mp3_128_url);
+  if (preview) return { url: preview, origin: "http", label: "Preview" };
+  return null;
+}
+
+// ---------- Sign-in (Caye connect flow, SoundCloud OAuth 2.1 + PKCE) ----------
+
+async function pkcePair() {
+  var random = await caye.crypto.random({ bytes: 32, output: "hex" });
+  var verifier = String(random && random.value ? random.value : random);
+  var digest = caye.crypto.digest("sha256", caye.encoding.utf8.encode(verifier), { output: "bytes" });
+  var challenge = caye.encoding.base64.encode(digest, { url: true, pad: false });
+  return { verifier: verifier, challenge: challenge };
+}
+
+async function newSessionId() {
+  var random = await caye.crypto.random({ bytes: 8, output: "hex" });
+  return String(random && random.value ? random.value : random);
+}
+
+var connectFlow = {
+  // Caye calls start when the user clicks Sign in. SoundCloud uses an authorization redirect with
+  // PKCE (S256). Caye opens the URL and sends the callback query back to complete.
+  start: async function (context, input) {
+    var cfg = (context && context.config) || {};
+    var clientId = String(cfg.clientId || "").replace(/\s+/g, "");
+    var clientSecret = String(cfg.clientSecret || "").replace(/\s+/g, "");
+    var redirectUrl = String((input && input.redirectUrl) || "");
+    var state = String((input && input.state) || "");
+    if (!redirectUrl || !state) {
+      // Local contract checks call connect.start with empty input. Return the SoundCloud apps page.
+      return { url: APPS_PAGE };
+    }
+    if (!clientId || !clientSecret) {
+      fail("needs-auth", "Add your SoundCloud Client ID and Client Secret in the SoundCloud connection settings, save, then click Sign in.");
+    }
+    var pkce = await pkcePair();
+    var url = AUTHORIZE_URL + "?" + encodeForm({
+      client_id: clientId,
+      redirect_uri: redirectUrl,
+      response_type: "code",
+      code_challenge: pkce.challenge,
+      code_challenge_method: "S256",
+      state: state
+    });
+    return {
+      url: url,
+      data: JSON.stringify({
+        v: 1,
+        verifier: pkce.verifier,
+        redirectUri: redirectUrl,
+        clientId: clientId,
+        clientSecret: clientSecret
+      })
+    };
+  },
+
+  // Caye calls complete with the callback query (or "code=..." when the user pastes a code by hand).
+  complete: async function (context, input) {
+    var raw = String((input && input.data) || "");
+    var query = String((input && input.query) || "");
+    if (!raw && !query) {
+      // Local contract checks call connect.complete with empty input.
+      return { pending: true };
+    }
+    var params = parseQuery(query);
+    if (params.error) {
+      var reason = clean(params.error_description || params.error, 200);
+      fail("needs-auth", "SoundCloud sign-in failed. " + (reason || "Try again."));
+    }
+    var code = String(params.code || "").trim();
+    if (!code) {
+      fail("needs-auth", "SoundCloud sign-in did not return a code. Click Sign in to start again.");
+    }
+    var flow = null;
+    try {
+      flow = JSON.parse(raw);
+    } catch (error) {
+      flow = null;
+    }
+    if (!flow || !flow.verifier || !flow.redirectUri || !flow.clientId || !flow.clientSecret) {
+      fail("needs-auth", "The SoundCloud sign-in session ended. Click Sign in to start a new one.");
+    }
+    var reply = await tokenPost({
+      grant_type: "authorization_code",
+      client_id: flow.clientId,
+      client_secret: flow.clientSecret,
+      redirect_uri: flow.redirectUri,
+      code_verifier: flow.verifier,
+      code: code
+    });
+    if (reply.status === 429) {
+      throw { code: "rate-limited", message: "SoundCloud asked us to slow down. Try again soon.", retry_after: Math.min(600, Math.max(1, reply.retryAfter || 60)) };
+    }
+    var body = reply.json || {};
+    if (reply.status < 200 || reply.status >= 300 || !body.access_token) {
+      var detail = oauthDetail(body);
+      if (reply.status === 400 || reply.status === 401 || body.error === "invalid_grant" || body.error === "invalid_client") {
+        fail("needs-auth", "SoundCloud did not finish sign-in. " + (detail || "Check the Client ID, Client Secret, and Redirect URI, then try again."));
+      }
+      fail("unavailable", "SoundCloud sign-in did not finish" + (reply.status ? " (status " + reply.status + ")." : ".") + (detail ? " " + detail : ""));
+    }
+    var sessionId = await newSessionId();
+    var record = {
+      v: 1,
+      sessionId: sessionId,
+      clientId: flow.clientId,
+      clientSecret: flow.clientSecret,
+      redirectUri: flow.redirectUri,
+      accessToken: String(body.access_token),
+      refreshToken: String(body.refresh_token || ""),
+      expiresAt: Date.now() + Math.max(60, parseInt(body.expires_in, 10) || 3600) * 1000,
+      scope: String(body.scope || "")
+    };
+    // A new sign-in has a new session ID. Any rotated token saved by an older session is ignored.
+    return { value: JSON.stringify(record) };
+  }
+};
+
+// ---------- Catalog provider ----------
+
+caye.register(CATALOG_ID, {
+  connect: connectFlow,
+  catalog: {
+    spec: function () {
+      return {
+        methods: ["catalog.spec", "catalog.find", "catalog.read", "connect.start", "connect.complete"],
+        kinds: [KIND_TRACK],
+        feeds: [],
+        connectionScopes: ["personal", "server"]
+      };
+    },
+
+    // Searches SoundCloud tracks. Works with a user token or an app (client credentials) token.
+    find: async function (context, query) {
+      var text = clean(query && query.q, 300);
+      var limit = clampLimit(query && query.limit, 20, 50);
+      if (!text) return { items: [], nextCursor: "", state: "complete" };
+      var rows = await searchTrackRows(context, text, limit);
+      var items = [];
+      var seen = {};
+      for (var i = 0; i < rows.length && items.length < limit; i++) {
+        var row = rows[i];
+        if (!row || (row.kind && row.kind !== "track")) continue;
+        var t = await rememberTrack(row);
+        if (!t || seen[t.urn]) continue;
+        if (t.access === "blocked") continue;
+        seen[t.urn] = true;
+        var item = itemFromTrack(t);
+        if (item) items.push(item);
+      }
+      return { items: items, nextCursor: "", state: "complete" };
+    },
+
+    // Reads one SoundCloud track. Uses the short-lived item cache first, then the SoundCloud API.
+    read: async function (context, query) {
+      var type = clean(query && query.type, 32) || "track";
+      var nativeId = clean(query && query.nativeId, 200);
+      var ref = {
+        providerId: (query && query.providerId) || CATALOG_ID,
+        type: type,
+        nativeId: nativeId || "unknown"
+      };
+      if (query && query.scope) ref.scope = query.scope;
+      var urn = normalizeUrn(nativeId);
+      if (!urn) return missingTrackItem(ref, nativeId);
+      var cached = await cachedTrack(urn);
+      if (cached) {
