@@ -1,0 +1,24 @@
+name: add ffmpeg bin
+on:
+  push:
+    paths:
+      - .github/workflows/add-ffmpeg-bin.yml
+permissions:
+  contents: write
+jobs:
+  add-bin:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Import bundled FFmpeg programs from the current package
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/ffmpeg-download.caye.zip 'https://github.com/shido275/ext4/releases/download/com.example.ffmpegdownload-0.2.0/com.example.ffmpegdownload-0.2.0.zip'
+          unzip -q -o /tmp/ffmpeg-download.caye.zip 'bin/*' -d ffmpeg-download
+          ls -la ffmpeg-download/bin
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'Add bundled FFmpeg programs under ffmpeg-download/bin'
+          git push
