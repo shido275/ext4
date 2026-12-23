@@ -1,0 +1,196 @@
+{
+  "id": "com.example.ytmusic",
+  "name": "YT Music",
+  "description": "Streams music and music videos from YouTube Music. Browse new releases, songs, artists, and music videos; open albums with track lists; play audio and video in Caye; sign in with your own Google account.",
+  "icon": "assets/icon.svg",
+  "publisher": "Community Author",
+  "tags": [
+    "music",
+    "stream"
+  ],
+  "version": "0.8.0",
+  "license": "MIT",
+  "sdk": "1.0.0",
+  "backend": "backend.js",
+  "resourceClass": "ordinary",
+  "dataVersion": 1,
+  "permissions": [
+    "http:*",
+    "secrets.read",
+    "cache",
+    "catalog.read"
+  ],
+  "providers": [
+    {
+      "id": "com.example.ytmusic:catalog",
+      "name": "YT Music catalog",
+      "methods": [
+        "catalog.spec",
+        "catalog.find",
+        "catalog.browse",
+        "catalog.read",
+        "connect.start",
+        "connect.complete"
+      ],
+      "kinds": [
+        "caye.music:artist",
+        "caye.music:album",
+        "caye.music:track",
+        "caye:video"
+      ],
+      "feeds": [
+        {
+          "id": "new-releases",
+          "name": "New releases",
+          "kindIds": [
+            "caye.music:album"
+          ]
+        },
+        {
+          "id": "trending",
+          "name": "Trending songs",
+          "kindIds": [
+            "caye.music:track"
+          ]
+        },
+        {
+          "id": "hip-hop",
+          "name": "Hip-hop",
+          "kindIds": [
+            "caye.music:track"
+          ]
+        },
+        {
+          "id": "rock",
+          "name": "Rock classics",
+          "kindIds": [
+            "caye.music:track"
+          ]
+        },
+        {
+          "id": "chill",
+          "name": "Chill songs",
+          "kindIds": [
+            "caye.music:track"
+          ]
+        },
+        {
+          "id": "top-artists",
+          "name": "Top artists",
+          "kindIds": [
+            "caye.music:artist"
+          ]
+        },
+        {
+          "id": "music-videos",
+          "name": "Music videos",
+          "kindIds": [
+            "caye:video"
+          ]
+        },
+        {
+          "id": "live-videos",
+          "name": "Live performances",
+          "kindIds": [
+            "caye:video"
+          ]
+        }
+      ],
+      "connectionScopes": [
+        "personal",
+        "server"
+      ],
+      "connectionGroup": "ytmusic",
+      "lookupFind": true
+    },
+    {
+      "id": "com.example.ytmusic:stream",
+      "name": "YT Music stream",
+      "methods": [
+        "source.search",
+        "source.read",
+        "source.find",
+        "source.resolve",
+        "connect.start",
+        "connect.complete"
+      ],
+      "kinds": [
+        "caye:audio",
+        "caye.music:track",
+        "caye:video"
+      ],
+      "capabilities": [
+        "audio",
+        "video"
+      ],
+      "connectionScopes": [
+        "personal",
+        "server"
+      ],
+      "connectionGroup": "ytmusic"
+    },
+    {
+      "id": "com.example.ytmusic:actions",
+      "name": "YT Music actions",
+      "methods": [
+        "action.run"
+      ],
+      "kinds": [],
+      "connectionScopes": []
+    }
+  ],
+  "actions": [
+    {
+      "id": "com.example.ytmusic:discography",
+      "name": "YT Music discography",
+      "description": "Reads an artist's albums, singles, and EPs from YouTube Music for the artist page.",
+      "providerId": "com.example.ytmusic:actions",
+      "target": "none",
+      "inputFields": [],
+      "resultFields": [],
+      "durable": false,
+      "permissions": [
+        "catalog.read",
+        "cache"
+      ]
+    }
+  ],
+  "surfaces": [
+    {
+      "id": "discography",
+      "name": "YT Music discography",
+      "placement": "item_details",
+      "uiMode": "trusted",
+      "asset": "assets/discography.mjs",
+      "kindIds": [
+        "caye.music:artist"
+      ]
+    }
+  ],
+  "kinds": [],
+  "connectionFields": [
+    {
+      "id": "account",
+      "kind": "secret",
+      "required": false,
+      "label": "YouTube Music account",
+      "hint": "Use Sign in to connect your YouTube Music account with Google. Sign-in is optional; songs and videos play without it."
+    },
+    {
+      "id": "clientId",
+      "kind": "text",
+      "required": false,
+      "label": "Google client ID",
+      "hint": "In your own Google Cloud project, create an OAuth client ID of type \"TVs and Limited Input devices\" and paste its Client ID here. Save, then click Sign in.",
+      "link": "https://console.cloud.google.com/apis/credentials"
+    },
+    {
+      "id": "clientSecret",
+      "kind": "text",
+      "required": false,
+      "label": "Google client secret",
+      "hint": "Paste the Client secret that Google shows with the Client ID. Google does not treat this secret as private for device apps. Caye keeps it on your server."
+    }
+  ],
+  "releaseNotes": "YT Music artist pages now show a Discography section with the artist's Albums and Singles & EPs from YouTube Music, with a Show all button for long lists. Album cards open the YouTube Music album page. YT Music no longer appears in Search; its catalogs stay in Discover."
+}

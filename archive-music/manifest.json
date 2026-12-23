@@ -1,0 +1,52 @@
+{
+  "id": "com.example.archivemusic",
+  "name": "Archive Music",
+  "description": "Searches Internet Archive for music, reads song and album details, and offers direct audio downloads.",
+  "publisher": "Community Author",
+  "version": "0.1.0",
+  "license": "MIT",
+  "sdk": "1.0.0",
+  "backend": "backend.js",
+  "resourceClass": "ordinary",
+  "dataVersion": 1,
+  "permissions": [
+    "http:https://archive.org"
+  ],
+  "providers": [
+    {
+      "id": "com.example.archivemusic:catalog",
+      "name": "Archive Music catalog",
+      "methods": [
+        "catalog.spec",
+        "catalog.find",
+        "catalog.read"
+      ],
+      "kinds": [
+        "caye:audio"
+      ],
+      "connectionScopes": [
+        "server"
+      ]
+    },
+    {
+      "id": "com.example.archivemusic:downloads",
+      "name": "Archive Music downloads",
+      "methods": [
+        "acquisition.find"
+      ],
+      "kinds": [
+        "caye:audio"
+      ],
+      "connectionScopes": [
+        "server"
+      ],
+      "smartFilters": [
+        "text"
+      ]
+    }
+  ],
+  "actions": [],
+  "kinds": [],
+  "connectionFields": [],
+  "releaseNotes": "First version: searches archive.org for music and lists direct audio downloads."
+}

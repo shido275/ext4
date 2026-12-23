@@ -1,0 +1,391 @@
+{
+  "id": "com.example.ffmpegdownload",
+  "name": "FFMPEG Download",
+  "description": "Downloads music from YouTube Music, encodes it with FFmpeg, and tags it with MusicBrainz and Discogs metadata. Choose MP3, M4A or FLAC, and get cover art and tags in every file.",
+  "icon": "assets/icon.svg",
+  "publisher": "Community Author",
+  "tags": [
+    "music",
+    "download"
+  ],
+  "version": "0.2.0",
+  "license": "MIT",
+  "sdk": "1.0.0",
+  "backend": "backend.js",
+  "resourceClass": "ordinary",
+  "dataVersion": 1,
+  "permissions": [
+    "http:*",
+    "cache",
+    "records",
+    "secrets.read",
+    "library.read",
+    "files.server",
+    "files.server.write",
+    "tool:ffmpeg-mp3",
+    "tool:ffmpeg-flac",
+    "tool:ffmpeg-m4a"
+  ],
+  "providers": [
+    {
+      "id": "com.example.ffmpegdownload:client",
+      "name": "FFmpeg Download",
+      "methods": [
+        "acquisition.find",
+        "acquisition.resolve",
+        "acquisition.submit",
+        "acquisition.status",
+        "acquisition.control",
+        "acquisition.reconcile",
+        "acquisition.test"
+      ],
+      "kinds": [
+        "caye.music:album",
+        "caye.music:track"
+      ],
+      "connectionScopes": [
+        "server"
+      ],
+      "accepts": [
+        "external"
+      ],
+      "smartFilters": [
+        "text"
+      ]
+    }
+  ],
+  "actions": [],
+  "kinds": [],
+  "connectionFields": [
+    {
+      "id": "format",
+      "label": "Audio format",
+      "kind": "choice",
+      "required": false,
+      "default": "mp3",
+      "options": [
+        {
+          "value": "mp3",
+          "label": "MP3 320 kbps"
+        },
+        {
+          "value": "m4a",
+          "label": "M4A AAC 256 kbps"
+        },
+        {
+          "value": "flac",
+          "label": "FLAC 16-bit"
+        }
+      ],
+      "hint": "FFmpeg encodes each track in this format and adds the cover art and tags. YouTube Music audio is lossy, so FLAC stores it in a lossless file."
+    },
+    {
+      "id": "discogsToken",
+      "label": "Discogs token (optional)",
+      "kind": "secret",
+      "required": false,
+      "hint": "A Discogs personal access token lets the plugin add Discogs data (genres, labels, catalog numbers, year) when MusicBrainz has no match or misses a field."
+    }
+  ],
+  "tools": [
+    {
+      "name": "ffmpeg-mp3",
+      "kind": "executable",
+      "binaries": [
+        {
+          "os": "windows",
+          "arch": "amd64",
+          "path": "bin/ffmpeg-windows-amd64.exe",
+          "sha256": "db4f77912ef29f533ca1d4b4e580210ba35f43cb30d2d09670973209f00a1580"
+        },
+        {
+          "os": "windows",
+          "arch": "arm64",
+          "path": "bin/ffmpeg-windows-arm64.exe",
+          "sha256": "91137e217dfa3897fadd710e75a19253f1daa15437a1d0d91f98baef1b723e35"
+        },
+        {
+          "os": "linux",
+          "arch": "amd64",
+          "path": "bin/ffmpeg-linux-amd64",
+          "sha256": "c7a9a678cd4a1bce9473b24e11676b891dc8ab595054f79a47379b6f4b9ff5b3"
+        },
+        {
+          "os": "linux",
+          "arch": "arm64",
+          "path": "bin/ffmpeg-linux-arm64",
+          "sha256": "9dbf9efd0060bff5714097a63c172aaec19401e69f2421ec528cad74e04d42e3"
+        },
+        {
+          "os": "darwin",
+          "arch": "amd64",
+          "path": "bin/ffmpeg-darwin-amd64",
+          "sha256": "9c022292f7bc8c07f529b1458080ff95e308e7217d3fcd75eeecb94131161994"
+        },
+        {
+          "os": "darwin",
+          "arch": "arm64",
+          "path": "bin/ffmpeg-darwin-arm64",
+          "sha256": "68f5a73fd17c6423b80f392980be2af758658a78b69a4e30f86b5c99dd9beeac"
+        }
+      ],
+      "arguments": [
+        "-hide_banner",
+        "-nostdin",
+        "-y",
+        "-loglevel",
+        "error",
+        "-user_agent",
+        "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        "-i",
+        "{value:t_src}",
+        "-i",
+        "{input:cover}",
+        "-map",
+        "0:a:0",
+        "-map",
+        "1:v:0",
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        "320k",
+        "-c:v",
+        "copy",
+        "-disposition:v:0",
+        "attached_pic",
+        "-id3v2_version",
+        "3",
+        "-f",
+        "mp3",
+        "-metadata",
+        "{value:t_title}",
+        "-metadata",
+        "{value:t_artist}",
+        "-metadata",
+        "{value:t_album}",
+        "-metadata",
+        "{value:t_album_artist}",
+        "-metadata",
+        "{value:t_date}",
+        "-metadata",
+        "{value:t_genre}",
+        "-metadata",
+        "{value:t_track}",
+        "-metadata",
+        "{value:t_disc}",
+        "-metadata",
+        "{value:t_isrc}",
+        "-metadata",
+        "{value:t_label}",
+        "-metadata",
+        "{value:t_catalognumber}",
+        "-metadata",
+        "{value:t_mb_trackid}",
+        "-metadata",
+        "{value:t_mb_albumid}",
+        "-metadata",
+        "{value:t_mb_artistid}",
+        "{value:t_out}"
+      ],
+      "timeoutSeconds": 150,
+      "description": "Encode a YouTube Music audio stream to MP3 320 kbps with cover art and ID3 tags"
+    },
+    {
+      "name": "ffmpeg-flac",
+      "kind": "executable",
+      "binaries": [
+        {
+          "os": "windows",
+          "arch": "amd64",
+          "path": "bin/ffmpeg-windows-amd64.exe",
+          "sha256": "db4f77912ef29f533ca1d4b4e580210ba35f43cb30d2d09670973209f00a1580"
+        },
+        {
+          "os": "windows",
+          "arch": "arm64",
+          "path": "bin/ffmpeg-windows-arm64.exe",
+          "sha256": "91137e217dfa3897fadd710e75a19253f1daa15437a1d0d91f98baef1b723e35"
+        },
+        {
+          "os": "linux",
+          "arch": "amd64",
+          "path": "bin/ffmpeg-linux-amd64",
+          "sha256": "c7a9a678cd4a1bce9473b24e11676b891dc8ab595054f79a47379b6f4b9ff5b3"
+        },
+        {
+          "os": "linux",
+          "arch": "arm64",
+          "path": "bin/ffmpeg-linux-arm64",
+          "sha256": "9dbf9efd0060bff5714097a63c172aaec19401e69f2421ec528cad74e04d42e3"
+        },
+        {
+          "os": "darwin",
+          "arch": "amd64",
+          "path": "bin/ffmpeg-darwin-amd64",
+          "sha256": "9c022292f7bc8c07f529b1458080ff95e308e7217d3fcd75eeecb94131161994"
+        },
+        {
+          "os": "darwin",
+          "arch": "arm64",
+          "path": "bin/ffmpeg-darwin-arm64",
+          "sha256": "68f5a73fd17c6423b80f392980be2af758658a78b69a4e30f86b5c99dd9beeac"
+        }
+      ],
+      "arguments": [
+        "-hide_banner",
+        "-nostdin",
+        "-y",
+        "-loglevel",
+        "error",
+        "-user_agent",
+        "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        "-i",
+        "{value:t_src}",
+        "-i",
+        "{input:cover}",
+        "-map",
+        "0:a:0",
+        "-map",
+        "1:v:0",
+        "-c:a",
+        "flac",
+        "-sample_fmt",
+        "s16",
+        "-compression_level",
+        "8",
+        "-c:v",
+        "copy",
+        "-disposition:v:0",
+        "attached_pic",
+        "-f",
+        "flac",
+        "-metadata",
+        "{value:t_title}",
+        "-metadata",
+        "{value:t_artist}",
+        "-metadata",
+        "{value:t_album}",
+        "-metadata",
+        "{value:t_album_artist}",
+        "-metadata",
+        "{value:t_date}",
+        "-metadata",
+        "{value:t_genre}",
+        "-metadata",
+        "{value:t_track}",
+        "-metadata",
+        "{value:t_disc}",
+        "-metadata",
+        "{value:t_isrc}",
+        "-metadata",
+        "{value:t_label}",
+        "-metadata",
+        "{value:t_catalognumber}",
+        "-metadata",
+        "{value:t_mb_trackid}",
+        "-metadata",
+        "{value:t_mb_albumid}",
+        "-metadata",
+        "{value:t_mb_artistid}",
+        "{value:t_out}"
+      ],
+      "timeoutSeconds": 240,
+      "description": "Encode a YouTube Music audio stream to FLAC 16-bit with cover art and Vorbis tags"
+    },
+    {
+      "name": "ffmpeg-m4a",
+      "kind": "executable",
+      "binaries": [
+        {
+          "os": "windows",
+          "arch": "amd64",
+          "path": "bin/ffmpeg-windows-amd64.exe",
+          "sha256": "db4f77912ef29f533ca1d4b4e580210ba35f43cb30d2d09670973209f00a1580"
+        },
+        {
+          "os": "windows",
+          "arch": "arm64",
+          "path": "bin/ffmpeg-windows-arm64.exe",
+          "sha256": "91137e217dfa3897fadd710e75a19253f1daa15437a1d0d91f98baef1b723e35"
+        },
+        {
+          "os": "linux",
+          "arch": "amd64",
+          "path": "bin/ffmpeg-linux-amd64",
+          "sha256": "c7a9a678cd4a1bce9473b24e11676b891dc8ab595054f79a47379b6f4b9ff5b3"
+        },
+        {
+          "os": "linux",
+          "arch": "arm64",
+          "path": "bin/ffmpeg-linux-arm64",
+          "sha256": "9dbf9efd0060bff5714097a63c172aaec19401e69f2421ec528cad74e04d42e3"
+        },
+        {
+          "os": "darwin",
+          "arch": "amd64",
+          "path": "bin/ffmpeg-darwin-amd64",
+          "sha256": "9c022292f7bc8c07f529b1458080ff95e308e7217d3fcd75eeecb94131161994"
+        },
+        {
+          "os": "darwin",
+          "arch": "arm64",
+          "path": "bin/ffmpeg-darwin-arm64",
+          "sha256": "68f5a73fd17c6423b80f392980be2af758658a78b69a4e30f86b5c99dd9beeac"
+        }
+      ],
+      "arguments": [
+        "-hide_banner",
+        "-nostdin",
+        "-y",
+        "-loglevel",
+        "error",
+        "-user_agent",
+        "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        "-i",
+        "{value:t_src}",
+        "-i",
+        "{input:cover}",
+        "-map",
+        "0:a:0",
+        "-map",
+        "1:v:0",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "256k",
+        "-c:v",
+        "copy",
+        "-disposition:v:0",
+        "attached_pic",
+        "-movflags",
+        "+faststart",
+        "-f",
+        "ipod",
+        "-metadata",
+        "{value:t_title}",
+        "-metadata",
+        "{value:t_artist}",
+        "-metadata",
+        "{value:t_album}",
+        "-metadata",
+        "{value:t_album_artist}",
+        "-metadata",
+        "{value:t_date}",
+        "-metadata",
+        "{value:t_genre}",
+        "-metadata",
+        "{value:t_track}",
+        "-metadata",
+        "{value:t_disc}",
+        "-metadata",
+        "{value:t_comment}",
+        "-metadata",
+        "{value:t_copyright}",
+        "{value:t_out}"
+      ],
+      "timeoutSeconds": 150,
+      "description": "Encode a YouTube Music audio stream to M4A AAC 256 kbps with cover art and iTunes tags"
+    }
+  ],
+  "releaseNotes": "Version 0.2.0: FFmpeg is now bundled. The plugin ships its own FFmpeg programs for Windows (x64, ARM64), Linux (x64, ARM64) and macOS (Intel, Apple silicon), so users do not need to install FFmpeg. Each tool uses the binary for the server's OS and CPU, and Caye verifies its SHA-256 hash before use."
+}

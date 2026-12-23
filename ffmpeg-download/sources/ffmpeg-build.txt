@@ -1,0 +1,87 @@
+FFMPEG Download - bundled FFmpeg programs
+
+This plugin ships its own FFmpeg programs, so users do not need to install
+FFmpeg. Each file under bin/ is a small build of the FFmpeg command line tool
+(ffmpeg only: no ffprobe, no ffplay, no libraries, no docs).
+
+Source code and licenses
+
+- FFmpeg 8.1.4
+  Source: https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz
+  SHA-256: 8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
+  License: GNU Lesser General Public License, version 3 (LGPLv3).
+  The build uses --enable-version3 and does not use --enable-gpl or
+  --enable-nonfree.
+
+- LAME 3.100 (only the libmp3lame encoder library)
+  Source: https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
+  SHA-256: ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+  License: GNU Lesser General Public License (LGPL).
+
+- Mbed TLS 3.6.4 (TLS for HTTPS)
+  Source: https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.4/mbedtls-3.6.4.tar.bz2
+  SHA-256: ec35b18a6c593cf98c3e30db8b98ff93e8940a8c4e690e66b41dfc011d678110
+  License: Apache License 2.0.
+
+- zlib 1.3.1 (PNG cover art)
+  Source: https://zlib.net/zlib-1.3.1.tar.gz
+  SHA-256: 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
+  License: zlib license.
+
+- Compiler: zig 0.13.0
+  Build on Windows (Windows, Linux and macOS ARM64 targets):
+  https://ziglang.org/download/0.13.0/zig-windows-x86_64-0.13.0.zip
+  SHA-256: d859994725ef9402381e557c60bb57497215682e355204d754ee3df75ee3c158
+  Build on Linux (macOS Intel target):
+  https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz
+  SHA-256: d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea
+
+The source code is not modified. Two scripts hold the exact steps and flags
+used to make the binaries:
+
+- sources/build-target.sh: build on Windows with zig (Windows, Linux and
+  macOS ARM64 targets).
+- sources/build-macos-intel.sh: build on Linux with zig (macOS Intel target).
+
+Change the ROOT / ROOTW paths at the top of a script to your own build
+folder. To rebuild a binary, download the archives above, unpack them, then
+run the script for the target you want (for example: bash build-target.sh
+win-amd64 x86_64-windows-gnu x86_64 mingw32 x86_64-w64-mingw32 "-static").
+
+FFmpeg configure options (all targets; the macOS targets also use
+--disable-asm and --disable-x86asm)
+
+  --enable-cross-compile --arch=<arch> --target-os=<os>
+  --disable-everything --enable-ffmpeg --disable-ffprobe --disable-ffplay
+  --disable-doc --enable-debug=0 --disable-autodetect --enable-small
+  --enable-version3 --disable-stripping
+  --disable-x86asm --disable-iconv --disable-swscale --disable-avdevice
+  --enable-network
+  --enable-libmp3lame --enable-zlib --enable-mbedtls
+  --enable-protocol=file,pipe,http,https,tcp,tls,udp
+  --enable-demuxer=hls,mpegts,mov,matroska,mp3,flac,aac,image2,jpeg_pipe,png_pipe
+  --enable-decoder=aac,mp3,flac,opus,vorbis,mjpeg,png
+  --enable-encoder=libmp3lame,flac,aac
+  --enable-muxer=mp3,flac,ipod
+  --enable-filter=abuffer,abuffersink,buffer,buffersink,anull,aresample,aformat,format,null
+  --extra-libs="-lmbedtls -lmbedx509 -lmbedcrypto -lz" (plus -lws2_32 -lbcrypt on Windows)
+
+  macOS builds are C code only (--disable-asm) and link only to the system
+  library libSystem. The Apple silicon build has an ad-hoc code signature.
+
+LAME configure options
+
+  --disable-shared --enable-static --disable-frontend --disable-gtktest
+  --disable-mp3x --disable-nasm CFLAGS="-O2"
+
+Mbed TLS: make -C library static CFLAGS="-O2 -DNDEBUG"
+zlib: compiled directly with -O2, then packed with ar.
+
+Bundled binaries
+
+bin/ffmpeg-windows-amd64.exe   Windows x64          x86_64-windows-gnu, static
+bin/ffmpeg-windows-arm64.exe   Windows ARM64        aarch64-windows-gnu, static
+bin/ffmpeg-linux-amd64         Linux x64            x86_64-linux-musl, static
+bin/ffmpeg-linux-arm64         Linux ARM64          aarch64-linux-musl, static
+bin/ffmpeg-darwin-amd64        macOS Intel          x86_64-macos, C only, libSystem only
+bin/ffmpeg-darwin-arm64        macOS Apple silicon  aarch64-macos, C only, libSystem only, ad-hoc signed
