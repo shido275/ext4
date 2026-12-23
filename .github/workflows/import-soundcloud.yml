@@ -1,0 +1,34 @@
+name: import soundcloud backend
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/import-soundcloud.yml
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Join backend, publish release and clean up
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat .import-tmp/part0 .import-tmp/part1 .import-tmp/part2 .import-tmp/part3 > soundcloud/backend.js
+          sha256sum soundcloud/backend.js
+          rm -rf .import-tmp
+          git rm -q .github/workflows/import-soundcloud.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A -- soundcloud/backend.js .import-tmp
+          git commit -m 'Add SoundCloud plugin backend'
+          git push
+          python3 scripts/release.py
+          if ! git diff --quiet -- index.json; then
+            git add index.json
+            git commit -m 'Update index.json for the built packages'
+            git push
+          fi
