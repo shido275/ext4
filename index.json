@@ -60,6 +60,23 @@
         "download"
       ],
       "icon": "https://raw.githubusercontent.com/shido275/ext4/main/soundcloud/assets/icon.svg"
+    },
+    {
+      "pluginId": "com.example.audiomack",
+      "name": "Audiomack",
+      "version": "0.1.0",
+      "url": "https://github.com/shido275/ext4/releases/download/com.example.audiomack-0.1.0/audiomack-0.1.0.zip",
+      "digest": "96962ea906ea38f5998fea97d1dc631e396cbac8b3d0ca8ca5e0abc9c25dd217",
+      "publisher": "Community Author",
+      "sdk": "^1.0.0",
+      "notes": "First version: search Audiomack tracks, sign in with OAuth, show liked songs on the Home shelf, play tracks in Caye, and download tracks as M4A or MP3 files.",
+      "description": "Searches and plays Audiomack tracks, signs in with your Audiomack account to show your liked songs on Home, and downloads tracks as M4A or MP3 files.",
+      "tags": [
+        "music",
+        "stream",
+        "download"
+      ],
+      "icon": "https://raw.githubusercontent.com/shido275/ext4/main/audiomack/assets/icon.svg"
     }
   ]
 }
