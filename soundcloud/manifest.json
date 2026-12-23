@@ -1,0 +1,165 @@
+{
+  "id": "com.example.soundcloud",
+  "name": "SoundCloud",
+  "description": "Searches and plays SoundCloud tracks, signs in with your SoundCloud account to show your liked songs on Home, and downloads tracks as MP3 files.",
+  "icon": "assets/icon.svg",
+  "publisher": "Community Author",
+  "tags": [
+    "music",
+    "stream",
+    "download"
+  ],
+  "version": "0.1.0",
+  "license": "MIT",
+  "sdk": "1.0.0",
+  "backend": "backend.js",
+  "resourceClass": "ordinary",
+  "dataVersion": 1,
+  "permissions": [
+    "http:*",
+    "secrets.read",
+    "cache",
+    "records",
+    "library.read",
+    "files.server",
+    "files.server.write"
+  ],
+  "providers": [
+    {
+      "id": "com.example.soundcloud:catalog",
+      "name": "SoundCloud catalog",
+      "methods": [
+        "catalog.spec",
+        "catalog.find",
+        "catalog.read",
+        "connect.start",
+        "connect.complete"
+      ],
+      "kinds": [
+        "caye.music:track"
+      ],
+      "connectionScopes": [
+        "personal",
+        "server"
+      ],
+      "connectionGroup": "soundcloud",
+      "lookupFind": true
+    },
+    {
+      "id": "com.example.soundcloud:stream",
+      "name": "SoundCloud stream",
+      "methods": [
+        "source.search",
+        "source.read",
+        "source.find",
+        "source.resolve",
+        "connect.start",
+        "connect.complete"
+      ],
+      "kinds": [
+        "caye:audio",
+        "caye.music:track"
+      ],
+      "capabilities": [
+        "audio"
+      ],
+      "connectionScopes": [
+        "personal",
+        "server"
+      ],
+      "connectionGroup": "soundcloud"
+    },
+    {
+      "id": "com.example.soundcloud:actions",
+      "name": "SoundCloud actions",
+      "methods": [
+        "action.run"
+      ],
+      "kinds": [],
+      "connectionScopes": [
+        "personal",
+        "server"
+      ],
+      "connectionGroup": "soundcloud"
+    },
+    {
+      "id": "com.example.soundcloud:downloads",
+      "name": "SoundCloud downloads",
+      "methods": [
+        "acquisition.find",
+        "acquisition.resolve",
+        "acquisition.submit",
+        "acquisition.status",
+        "acquisition.control",
+        "acquisition.reconcile",
+        "acquisition.test"
+      ],
+      "kinds": [
+        "caye.music:track"
+      ],
+      "connectionScopes": [
+        "server"
+      ],
+      "connectionGroup": "soundcloud",
+      "accepts": [
+        "external"
+      ],
+      "smartFilters": [
+        "text"
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "id": "com.example.soundcloud:liked-songs",
+      "name": "SoundCloud liked songs",
+      "description": "Returns the signed-in SoundCloud account's liked tracks for the Home shelf.",
+      "providerId": "com.example.soundcloud:actions",
+      "target": "none",
+      "inputFields": [],
+      "resultFields": [],
+      "durable": false,
+      "permissions": [
+        "http:*",
+        "secrets.read",
+        "cache",
+        "records"
+      ]
+    }
+  ],
+  "surfaces": [
+    {
+      "id": "liked-songs",
+      "name": "SoundCloud liked songs",
+      "placement": "shelves",
+      "uiMode": "declarative",
+      "asset": "assets/liked-songs.json"
+    }
+  ],
+  "kinds": [],
+  "connectionFields": [
+    {
+      "id": "account",
+      "kind": "secret",
+      "required": false,
+      "label": "SoundCloud account",
+      "hint": "Use Sign in to connect your SoundCloud account. Liked songs and downloads use the sign-in. Search and public tracks can play with only the app credentials."
+    },
+    {
+      "id": "clientId",
+      "kind": "text",
+      "required": false,
+      "label": "SoundCloud Client ID",
+      "hint": "Create a SoundCloud API app at soundcloud.com/you/apps (SoundCloud needs Artist Pro to register apps). Set the app's Redirect URI to your Caye server's /connection-auth address, for example http://localhost:3000/connection-auth. Paste the Client ID here. Save, then click Sign in.",
+      "link": "https://soundcloud.com/you/apps"
+    },
+    {
+      "id": "clientSecret",
+      "kind": "text",
+      "required": false,
+      "label": "SoundCloud Client Secret",
+      "hint": "Paste the Client Secret from the same SoundCloud app. SoundCloud requires it to exchange tokens. Caye keeps this connection field on your server."
+    }
+  ],
+  "releaseNotes": "First version: search SoundCloud tracks, sign in with OAuth, show liked songs on the Home shelf, play tracks in Caye, and download tracks as MP3 files."
+}

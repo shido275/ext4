@@ -1,0 +1,12 @@
+{
+  "name": "com.example.soundcloud",
+  "version": "0.1.0",
+  "description": "SoundCloud: searches and plays SoundCloud tracks, signs in with OAuth, shows liked songs on the Home shelf, and downloads tracks as MP3 files.",
+  "main": "backend.js",
+  "scripts": {
+    "dev": "caye package dev",
+    "test": "caye package test",
+    "pack": "caye package pack",
+    "share": "caye package share"
+  }
+}

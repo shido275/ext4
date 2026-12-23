@@ -1,0 +1,11 @@
+{
+  "blocks": [
+    {
+      "type": "shelf",
+      "id": "liked-songs",
+      "title": "SoundCloud liked songs",
+      "actionId": "com.example.soundcloud:liked-songs",
+      "emptyText": "No liked SoundCloud songs yet. Connect your SoundCloud account, or like songs on SoundCloud."
+    }
+  ]
+}

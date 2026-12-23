@@ -43,6 +43,23 @@
       "sdk": "^1.0.0",
       "notes": "First version: searches archive.org for music and lists direct audio downloads.",
       "description": "Searches Internet Archive for music, reads song and album details, and offers direct audio downloads."
+    },
+    {
+      "pluginId": "com.example.soundcloud",
+      "name": "SoundCloud",
+      "version": "0.1.0",
+      "url": "https://github.com/shido275/ext4/releases/download/com.example.soundcloud-0.1.0/com.example.soundcloud-0.1.0.zip",
+      "digest": "d1fc5f5fa74567e5a4ec5f3dad9fdcdb929f2262dac547a0f052099f1398ceb5",
+      "publisher": "Community Author",
+      "sdk": "^1.0.0",
+      "notes": "First version: search SoundCloud tracks, sign in with OAuth, show liked songs on the Home shelf, play tracks in Caye, and download tracks as MP3 files.",
+      "description": "Searches and plays SoundCloud tracks, signs in with your SoundCloud account to show your liked songs on Home, and downloads tracks as MP3 files.",
+      "tags": [
+        "music",
+        "stream",
+        "download"
+      ],
+      "icon": "https://raw.githubusercontent.com/shido275/ext4/main/soundcloud/assets/icon.svg"
     }
   ]
 }
