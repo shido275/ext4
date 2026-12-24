@@ -1,0 +1,94 @@
+{
+  "id": "com.example.bandcamp",
+  "name": "Bandcamp",
+  "description": "Searches Bandcamp albums and tracks, reads their details, plays tracks in Caye, and downloads tracks as MP3 files.",
+  "icon": "assets/icon.svg",
+  "publisher": "Community Author",
+  "tags": [
+    "music",
+    "stream",
+    "download"
+  ],
+  "version": "0.1.0",
+  "license": "MIT",
+  "sdk": "1.0.0",
+  "backend": "backend.js",
+  "resourceClass": "ordinary",
+  "dataVersion": 1,
+  "permissions": [
+    "http:*",
+    "cache",
+    "records",
+    "library.read",
+    "files.server",
+    "files.server.write"
+  ],
+  "providers": [
+    {
+      "id": "com.example.bandcamp:catalog",
+      "name": "Bandcamp catalog",
+      "methods": [
+        "catalog.spec",
+        "catalog.find",
+        "catalog.read"
+      ],
+      "kinds": [
+        "caye.music:album",
+        "caye.music:track"
+      ],
+      "connectionScopes": [
+        "server"
+      ],
+      "lookupFind": true
+    },
+    {
+      "id": "com.example.bandcamp:stream",
+      "name": "Bandcamp stream",
+      "methods": [
+        "source.search",
+        "source.read",
+        "source.find",
+        "source.resolve"
+      ],
+      "kinds": [
+        "caye:audio",
+        "caye.music:track"
+      ],
+      "capabilities": [
+        "audio"
+      ],
+      "connectionScopes": [
+        "server"
+      ]
+    },
+    {
+      "id": "com.example.bandcamp:downloads",
+      "name": "Bandcamp downloads",
+      "methods": [
+        "acquisition.find",
+        "acquisition.resolve",
+        "acquisition.submit",
+        "acquisition.status",
+        "acquisition.control",
+        "acquisition.reconcile",
+        "acquisition.test"
+      ],
+      "kinds": [
+        "caye.music:track"
+      ],
+      "connectionScopes": [
+        "server"
+      ],
+      "accepts": [
+        "external"
+      ],
+      "smartFilters": [
+        "text"
+      ]
+    }
+  ],
+  "actions": [],
+  "kinds": [],
+  "connectionFields": [],
+  "releaseNotes": "First version: search Bandcamp albums and tracks, read album and track details, play tracks in Caye, and download tracks as MP3 files."
+}
