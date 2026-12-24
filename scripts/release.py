@@ -22,10 +22,23 @@ REPO = "shido275/ext4"
 RAW = f"https://raw.githubusercontent.com/{REPO}/main"
 NOT_IN_PACKAGE = {"README.md", "package.json", ".gitignore"}
 
+# Release tag and asset name overrides: plugin id -> (tag template, asset template).
+# Other plugins use <pluginId>-<version> and <shortName>-<version>.zip.
+RELEASE_NAMING = {
+    "com.example.bandcamp": ("bandcamp-v{version}", "bandcamp.caye.zip"),
+}
+
 
 def package_name(pid):
     prefix = "com.example."
     return pid[len(prefix):] if pid.startswith(prefix) else pid
+
+
+def release_names(pid, version):
+    if pid in RELEASE_NAMING:
+        tag_tpl, asset_tpl = RELEASE_NAMING[pid]
+        return tag_tpl.format(version=version), asset_tpl.format(version=version)
+    return f"{pid}-{version}", f"{package_name(pid)}-{version}.zip"
 
 
 def gh(*args, check=True):
@@ -99,8 +112,7 @@ def main():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         pid = manifest["id"]
         ver = manifest["version"]
-        tag = f"{pid}-{ver}"
-        asset = f"{package_name(pid)}-{ver}.zip"
+        tag, asset = release_names(pid, ver)
         url = f"https://github.com/{REPO}/releases/download/{tag}/{asset}"
         data = build_zip(folder)
         digest = hashlib.sha256(data).hexdigest()

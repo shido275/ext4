@@ -9,6 +9,7 @@ on:
       - archive-music/**
       - soundcloud/**
       - audiomack/**
+      - bandcamp/**
       - index.json
       - scripts/**
       - .github/workflows/release.yml

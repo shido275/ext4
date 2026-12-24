@@ -11,6 +11,7 @@ A Caye plugin repository with all our Caye plugins in one repo. Caye reads `inde
 | Archive Music | `com.example.archivemusic` | 0.1.0 | [archivemusic-0.1.0.zip](https://github.com/shido275/ext4/releases/download/com.example.archivemusic-0.1.0/archivemusic-0.1.0.zip) | `archive-music/` |
 | SoundCloud | `com.example.soundcloud` | 0.1.1 | [soundcloud-0.1.1.zip](https://github.com/shido275/ext4/releases/download/com.example.soundcloud-0.1.1/soundcloud-0.1.1.zip) | `soundcloud/` |
 | Audiomack | `com.example.audiomack` | 0.1.0 | [audiomack-0.1.0.zip](https://github.com/shido275/ext4/releases/download/com.example.audiomack-0.1.0/audiomack-0.1.0.zip) | `audiomack/` |
+| Bandcamp | `com.example.bandcamp` | 0.1.0 | [bandcamp.caye.zip](https://github.com/shido275/ext4/releases/download/bandcamp-v0.1.0/bandcamp.caye.zip) | `bandcamp/` |
 
 ## Add the repo in Caye
 
@@ -21,5 +22,5 @@ Add `shido275/ext4` in Caye, or paste `https://raw.githubusercontent.com/shido27
 ## Layout
 
 - `index.json`: the catalog for all plugins in this repo.
-- `ffmpeg-download/`, `yt-music/`, `archive-music/`, `soundcloud/`, `audiomack/`: the source of each plugin (`manifest.json`, `backend.js`, `assets/`, `LICENSE`, `README.md`, `package.json`).
+- `ffmpeg-download/`, `yt-music/`, `archive-music/`, `soundcloud/`, `audiomack/`, `bandcamp/`: the source of each plugin (`manifest.json`, `backend.js`, `assets/`, `LICENSE`, `README.md`, `package.json`).
 - GitHub Releases: one release per plugin version, with the installable `.zip` as its asset. The FFMPEG Download package also holds the bundled FFmpeg programs in `bin/` (about 33 MB unpacked). `bin/` is not in git.

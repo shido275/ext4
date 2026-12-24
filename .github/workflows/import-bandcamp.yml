@@ -1,0 +1,34 @@
+name: import bandcamp backend
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/import-bandcamp.yml
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Join backend, publish release and clean up
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat .import-tmp/part0 .import-tmp/part1 .import-tmp/part2 | tr -d '\n' | base64 -d | gzip -dc > bandcamp/backend.js
+          echo "eec6b8f2a909f8a0885b98fe975d3bbb811278b7fa25b8113be01edca5f343fe  bandcamp/backend.js" | sha256sum -c -
+          rm -rf .import-tmp
+          git rm -q .github/workflows/import-bandcamp.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A -- bandcamp/backend.js .import-tmp
+          git commit -m 'Add Bandcamp plugin backend'
+          git push
+          python3 scripts/release.py
+          if ! git diff --quiet -- index.json; then
+            git add index.json
+            git commit -m 'Update index.json for the built packages'
+            git push
+          fi
