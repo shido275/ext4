@@ -77,6 +77,23 @@
         "download"
       ],
       "icon": "https://raw.githubusercontent.com/shido275/ext4/main/audiomack/assets/icon.svg"
+    },
+    {
+      "pluginId": "com.example.bandcamp",
+      "name": "Bandcamp",
+      "version": "0.1.0",
+      "url": "https://github.com/shido275/ext4/releases/download/bandcamp-v0.1.0/bandcamp.caye.zip",
+      "digest": "d3ba1cb4305b50a269dc23be4e88457d34c33a32ade876962e99a63d3cc37619",
+      "publisher": "Community Author",
+      "sdk": "^1.0.0",
+      "notes": "First version: search Bandcamp albums and tracks, read album and track details, play tracks in Caye, and download tracks as MP3 files.",
+      "description": "Searches Bandcamp albums and tracks, reads their details, plays tracks in Caye, and downloads tracks as MP3 files.",
+      "tags": [
+        "music",
+        "stream",
+        "download"
+      ],
+      "icon": "https://raw.githubusercontent.com/shido275/ext4/main/bandcamp/assets/icon.svg"
     }
   ]
 }
