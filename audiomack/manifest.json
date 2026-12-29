@@ -3,13 +3,13 @@
   "name": "Audiomack",
   "description": "Searches and plays Audiomack tracks, signs in with your Audiomack account to show your liked songs on Home, and downloads tracks as M4A or MP3 files.",
   "icon": "assets/icon.svg",
-  "publisher": "Community Author",
+  "publisher": "shido275",
   "tags": [
     "music",
     "stream",
     "download"
   ],
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "sdk": "1.0.0",
   "backend": "backend.js",
@@ -161,5 +161,5 @@
       "hint": "Paste the Consumer Secret from the same Audiomack app. Audiomack signs every API request with this secret. Caye keeps this connection field on your server."
     }
   ],
-  "releaseNotes": "First version: search Audiomack tracks, sign in with OAuth, show liked songs on the Home shelf, play tracks in Caye, and download tracks as M4A or MP3 files."
+  "releaseNotes": "Version 0.1.1: Publisher changed to shido275. No code or permission changes."
 }

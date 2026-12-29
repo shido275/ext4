@@ -3,12 +3,12 @@
   "name": "FFMPEG Download",
   "description": "Downloads music from YouTube Music, SoundCloud, Audiomack and Deezer, encodes it with FFmpeg, and tags it with MusicBrainz and Discogs metadata. Choose MP3, M4A or FLAC, and get cover art and tags in every file.",
   "icon": "assets/icon.svg",
-  "publisher": "Community Author",
+  "publisher": "shido275",
   "tags": [
     "music",
     "download"
   ],
-  "version": "0.3.0",
+  "version": "0.3.1",
   "license": "MIT",
   "sdk": "1.0.0",
   "backend": "backend.js",
@@ -77,7 +77,7 @@
           "label": "FLAC 16-bit"
         }
       ],
-      "hint": "FFmpeg encodes each track in this format and adds the cover art and tags. Source audio is lossy, so FLAC stores it in a lossless file. Deezer gives 30-second previews. SoundCloud gives 30-second previews when the track is preview-only."
+      "hint": "FFmpeg encodes each track and adds cover art and tags. Source audio is lossy, so FLAC keeps it in a larger lossless file. Deezer and preview-only SoundCloud tracks are 30s previews."
     },
     {
       "id": "discogsToken",
@@ -194,7 +194,7 @@
         "{output:audio}"
       ],
       "timeoutSeconds": 150,
-      "description": "Encode an audio stream from YouTube Music, SoundCloud, Audiomack or Deezer to MP3 320 kbps with cover art and ID3 tags"
+      "description": "Encode an audio stream to MP3 320 kbps with cover art and ID3 tags"
     },
     {
       "name": "ffmpeg-flac",
@@ -302,7 +302,7 @@
         "{output:audio}"
       ],
       "timeoutSeconds": 240,
-      "description": "Encode an audio stream from YouTube Music, SoundCloud, Audiomack or Deezer to FLAC 16-bit with cover art and Vorbis tags"
+      "description": "Encode an audio stream to FLAC 16-bit with cover art and Vorbis tags"
     },
     {
       "name": "ffmpeg-m4a",
@@ -402,8 +402,8 @@
         "{output:audio}"
       ],
       "timeoutSeconds": 150,
-      "description": "Encode an audio stream from YouTube Music, SoundCloud, Audiomack or Deezer to M4A AAC 256 kbps with cover art and iTunes tags"
+      "description": "Encode an audio stream to M4A AAC 256 kbps with cover art and iTunes tags"
     }
   ],
-  "releaseNotes": "Version 0.3.0: Fixes the error \"FFmpeg failed: Error opening output files: No such file or directory\". FFmpeg now writes each track to a tool output file, and the plugin creates the download folder when it is missing and saves the file there. Search now includes SoundCloud, Audiomack and Deezer beside YouTube Music. SoundCloud and Audiomack offer full tracks where the source allows them; Deezer offers its public 30-second preview. SoundCloud previews and tracks with DRM are labeled or skipped. The tool arguments changed, so the administrator must approve the three FFmpeg tools again after the update."
+  "releaseNotes": "Version 0.3.1: Fixes the install error \"This file isn't a valid plugin package, or its signature doesn't match.\" The audio format hint was longer than Caye's 200-character limit for a connection field hint. It is now shorter. The publisher is now shido275. The plugin code, permissions and tool arguments are unchanged from 0.3.0. If you update from 0.2.1, the administrator must approve the three FFmpeg tools again."
 }

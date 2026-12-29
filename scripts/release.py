@@ -20,6 +20,7 @@ import zipfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 REPO = "shido275/ext4"
 RAW = f"https://raw.githubusercontent.com/{REPO}/main"
+PUBLISHER = "shido275"
 NOT_IN_PACKAGE = {"README.md", "package.json", ".gitignore"}
 
 # Release tag and asset name overrides: plugin id -> (tag template, asset template).
@@ -86,7 +87,7 @@ def index_entry(folder, manifest, url, digest):
         "version": manifest["version"],
         "url": url,
         "digest": digest,
-        "publisher": manifest.get("publisher", "Community Author"),
+        "publisher": manifest.get("publisher", PUBLISHER),
         "sdk": sdk if sdk.startswith("^") else "^" + sdk,
         "notes": manifest.get("releaseNotes", ""),
         "description": manifest.get("description", ""),
@@ -103,6 +104,9 @@ def main():
     index = json.loads(index_path.read_text(encoding="utf-8"))
     releases = index.setdefault("releases", [])
     changed = False
+    if index.get("publisher") != PUBLISHER:
+        index["publisher"] = PUBLISHER
+        changed = True
     for folder in sorted(ROOT.iterdir()):
         if not folder.is_dir() or folder.name.startswith("."):
             continue

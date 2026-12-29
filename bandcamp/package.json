@@ -1,6 +1,6 @@
 {
   "name": "com.example.bandcamp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Bandcamp: searches albums and tracks, reads album and track details, plays tracks in Caye, and downloads tracks as MP3 files.",
   "main": "backend.js",
   "scripts": {

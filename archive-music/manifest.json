@@ -2,8 +2,8 @@
   "id": "com.example.archivemusic",
   "name": "Archive Music",
   "description": "Searches Internet Archive for music, reads song and album details, and offers direct audio downloads.",
-  "publisher": "Community Author",
-  "version": "0.1.0",
+  "publisher": "shido275",
+  "version": "0.1.1",
   "license": "MIT",
   "sdk": "1.0.0",
   "backend": "backend.js",
@@ -48,5 +48,5 @@
   "actions": [],
   "kinds": [],
   "connectionFields": [],
-  "releaseNotes": "First version: searches archive.org for music and lists direct audio downloads."
+  "releaseNotes": "Version 0.1.1: Publisher changed to shido275. No code or permission changes."
 }

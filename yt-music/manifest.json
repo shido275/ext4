@@ -3,12 +3,12 @@
   "name": "YT Music",
   "description": "Streams music and music videos from YouTube Music. Browse new releases, songs, artists, and music videos; open albums with track lists; play audio and video in Caye; sign in with your own Google account.",
   "icon": "assets/icon.svg",
-  "publisher": "Community Author",
+  "publisher": "shido275",
   "tags": [
     "music",
     "stream"
   ],
-  "version": "0.8.0",
+  "version": "0.8.1",
   "license": "MIT",
   "sdk": "1.0.0",
   "backend": "backend.js",
@@ -192,5 +192,5 @@
       "hint": "Paste the Client secret that Google shows with the Client ID. Google does not treat this secret as private for device apps. Caye keeps it on your server."
     }
   ],
-  "releaseNotes": "YT Music artist pages now show a Discography section with the artist's Albums and Singles & EPs from YouTube Music, with a Show all button for long lists. Album cards open the YouTube Music album page. YT Music no longer appears in Search; its catalogs stay in Discover."
+  "releaseNotes": "Version 0.8.1: Publisher changed to shido275. No code or permission changes."
 }

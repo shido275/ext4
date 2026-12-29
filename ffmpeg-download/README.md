@@ -22,6 +22,8 @@ The tag rules follow EchoDown (`LuftVerbot/echo-echodown-extension`), an Android
 
 Version 0.3.0 fixes the error `FFmpeg failed: Error opening output files: No such file or directory`. Before this version FFmpeg wrote straight to the download folder path, and that failed when Caye had not created the folder yet. Now FFmpeg writes its own output file and the plugin saves it into the folder.
 
+Version 0.3.1 fixes the install error `This file isn't a valid plugin package, or its signature doesn't match.` The audio format hint was longer than Caye's 200-character limit for a connection field hint, so Caye rejected the manifest. The hint is now shorter. The publisher is now `shido275`. The plugin code, permissions and tool arguments are the same as 0.3.0.
+
 ## Formats and tags
 
 Pick one format per connection:

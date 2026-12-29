@@ -3,13 +3,13 @@
   "name": "SoundCloud",
   "description": "Searches and plays SoundCloud tracks, signs in with your SoundCloud account to show your liked songs on Home, and downloads tracks as MP3 files.",
   "icon": "assets/icon.svg",
-  "publisher": "Community Author",
+  "publisher": "shido275",
   "tags": [
     "music",
     "stream",
     "download"
   ],
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "MIT",
   "sdk": "1.0.0",
   "backend": "backend.js",
@@ -161,5 +161,5 @@
       "hint": "Paste the Client Secret from the same SoundCloud app. SoundCloud requires it to exchange tokens. Caye keeps this connection field on your server."
     }
   ],
-  "releaseNotes": "Version 0.1.1: Fixes the install error \"This file isn't a valid plugin package, or its signature doesn't match.\" Version 0.1.0 had a Client ID hint of 280 characters, which is over Caye's 200-character limit for a connection field hint. The hint is now shorter. The plugin code and permissions are unchanged."
+  "releaseNotes": "Version 0.1.2: Publisher changed to shido275. No code or permission changes."
 }

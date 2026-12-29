@@ -3,13 +3,13 @@
   "name": "Bandcamp",
   "description": "Searches Bandcamp albums and tracks, reads their details, plays tracks in Caye, and downloads tracks as MP3 files.",
   "icon": "assets/icon.svg",
-  "publisher": "Community Author",
+  "publisher": "shido275",
   "tags": [
     "music",
     "stream",
     "download"
   ],
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "sdk": "1.0.0",
   "backend": "backend.js",
@@ -90,5 +90,5 @@
   "actions": [],
   "kinds": [],
   "connectionFields": [],
-  "releaseNotes": "First version: search Bandcamp albums and tracks, read album and track details, play tracks in Caye, and download tracks as MP3 files."
+  "releaseNotes": "Version 0.1.1: Publisher changed to shido275. No code or permission changes."
 }
