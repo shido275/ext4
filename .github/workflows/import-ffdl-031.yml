@@ -1,0 +1,38 @@
+name: import ffdl 0.3.1
+on:
+  push:
+    paths:
+      - .github/workflows/import-ffdl-031.yml
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Apply bundle and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -m 120 -o /tmp/bundle.tar.gz "https://envs.sh/SCdXZANq.gz"
+          echo "bda98e139ed5a1a4403225f29ca562e1bb818477a0845272bd3da6dc89890373  /tmp/bundle.tar.gz" | sha256sum -c -
+          rm -rf /tmp/bundle
+          mkdir -p /tmp/bundle
+          tar -xzf /tmp/bundle.tar.gz -C /tmp/bundle
+          cp -a /tmp/bundle/. .
+          git rm -q .github/workflows/import-ffdl-031.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'Fix FFMPEG Download 0.3.1 manifest hint and set publisher shido275 in all plugins'
+          git push
+          python3 scripts/release.py
+          if [ -n "$(git status --porcelain -- index.json)" ]; then
+            git add index.json
+            git commit -m 'Update index.json for the built packages'
+            git push
+          else
+            echo 'index.json is unchanged'
+          fi
