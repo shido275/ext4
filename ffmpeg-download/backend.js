@@ -1,21 +1,26 @@
-// FFMPEG Download: a Caye plugin that downloads music from YouTube Music and
-// encodes and tags it with FFmpeg. MusicBrainz and Discogs supply the metadata.
+// FFMPEG Download: a Caye plugin that downloads music from YouTube Music, Deezer,
+// SoundCloud and Audiomack and encodes and tags it with FFmpeg. MusicBrainz and
+// Discogs supply the metadata.
 //
 // One acquisition provider does two jobs:
-//   - Release search (acquisition.find / acquisition.resolve): finds YouTube Music
-//     tracks and albums for a Caye music item or a text query. The options use
-//     the "external" kind with an "ffmpeg-download://" link.
+//   - Release search (acquisition.find / acquisition.resolve): finds tracks and
+//     albums for a Caye music item or a text query across all four sources. The
+//     options use the "external" kind with an "ffmpeg-download://" link.
 //   - Download client (acquisition.submit / status / control / reconcile / test):
-//     runs the download inside Caye. For each track it reads a fresh audio
-//     playlist from YouTube Music, looks up metadata on MusicBrainz and (with a
-//     token) Discogs, then runs the approved ffmpeg tool. The tool downloads the
-//     audio stream, encodes it (MP3, M4A or FLAC), embeds the cover art and
-//     writes the tags. Files go straight into the Caye download folder.
+//     runs the download inside Caye. For each track it resolves a fresh audio
+//     stream from the option's source, looks up metadata on MusicBrainz and (with
+//     a token) Discogs, and runs the approved ffmpeg tool. FFmpeg writes the
+//     encoded file into the tool's output handle and the plugin copies it into the
+//     Caye download folder. The cover art is embedded and the tags are written.
 //
-// YouTube Music audio streams (googlevideo) now serve only small byte ranges, so
-// FFmpeg cannot read a track link directly. The plugin asks YouTube's HLS
-// manifest for the audio-only playlist, downloads the playlist file, and passes
-// it to FFmpeg as an input handle. FFmpeg fetches the audio segments itself.
+// Every source gives FFmpeg an HLS playlist handle: YouTube Music and SoundCloud
+// serve HLS playlists, and the plugin wraps direct audio links (Deezer previews,
+// SoundCloud progressive files, Audiomack signed links) in a one-segment HLS
+// playlist. FFmpeg fetches the audio segments itself.
+//
+// Deezer's public API gives 30-second previews. SoundCloud gives full tracks when
+// the uploader allows it and 30-second previews otherwise; tracks protected by
+// SoundCloud's DRM are skipped.
 //
 // The tools must be approved by an administrator before FFmpeg can run.
 
@@ -25,8 +30,8 @@ var URI_PREFIX = "ffmpeg-download://";
 
 var CHROME_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 var PRODUCER_UA = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
-var MB_UA = "CayeFFmpegDownload/0.1.0 (https://github.com/caye-plugins/ffmpeg-download)";
-var DISCOGS_UA = "CayeFFmpegDownload/0.1.0";
+var MB_UA = "CayeFFmpegDownload/0.3.0 (https://github.com/shido275/ext4)";
+var DISCOGS_UA = "CayeFFmpegDownload/0.3.0";
 
 var YTM_CLIENT = {
   clientName: "WEB_REMIX",
@@ -561,6 +566,899 @@ async function audioPlaylistHandle(context, videoId) {
   return media.handle.id;
 }
 
+// ---------- Multi-source search and streams ----------
+
+var PREVIEW_SECONDS = 30;
+var DEFAULT_COVER_FILE = "assets/cover.jpg";
+var SOURCE_ORDER = ["ytm", "soundcloud", "audiomack", "deezer"];
+var SOURCE_LABEL = {
+  ytm: "YouTube Music",
+  deezer: "Deezer",
+  soundcloud: "SoundCloud",
+  audiomack: "Audiomack"
+};
+// SoundCloud serves its public web API with a client ID from its JavaScript bundle.
+// This fallback is replaced by a fresh scrape when SoundCloud rejects it.
+var SOUNDCLOUD_FALLBACK_CLIENT_ID = "wWpjnJprPZHR7iMxKjkXiVEcOEGPrC6t";
+var DEEZER_API_BASE = "https://api.deezer.com";
+// The Audiomack website signs its own public API calls with this web consumer key.
+// The key comes from Audiomack's public web client bundle.
+var AUDIOMACK_API_BASE = "https://api.audiomack.com/v1";
+var AUDIOMACK_CONSUMER_KEY = "audiomack-web";
+var AUDIOMACK_CONSUMER_SECRET = "bd8a07e9f23fbe9d808646b730f89b8e";
+
+function normalizeSource(value) {
+  var source = String(value || "").toLowerCase();
+  return SOURCE_LABEL[source] ? source : "ytm";
+}
+
+function sourceDisplayName(source, preview) {
+  var label = SOURCE_LABEL[normalizeSource(source)] || "FFmpeg Download";
+  return preview ? label + " (30s preview)" : label;
+}
+
+function validSourceId(source, kind, id) {
+  var text = String(id || "");
+  if (source === "ytm") return kind === "album" ? validAlbumId(text) : validVideoId(text);
+  if (source === "deezer") return /^\d{1,20}$/.test(text);
+  if (source === "soundcloud") return kind === "track" && /^\d{1,20}$/.test(text);
+  if (source === "audiomack") return kind === "track" && /^\d{1,20}$/.test(text);
+  return false;
+}
+
+// Wraps one direct audio URL in a one-segment HLS playlist. FFmpeg reads the playlist
+// with "-f hls" and fetches the audio URL itself, so the source needs no headers.
+function singleSegmentPlaylist(url, seconds) {
+  var duration = Number(seconds) > 0 ? Number(seconds) : 300;
+  var target = Math.max(1, Math.ceil(duration));
+  return "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:" + target +
+    "\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:" + duration.toFixed(3) + ",\n" +
+    url + "\n#EXT-X-ENDLIST\n";
+}
+
+async function stagePlaylistHandle(text) {
+  try {
+    var bytes = caye.encoding.utf8.encode(String(text || ""));
+    var data = caye.encoding.base64.encode(bytes);
+    var out = await caye.stage({ data: data, mediaType: "application/vnd.apple.mpegurl", final: true });
+    var handle = out && out.handle ? out.handle : out;
+    return handle && handle.id ? String(handle.id) : "";
+  } catch (error) {
+    return "";
+  }
+}
+
+async function directUrlPlaylistHandle(url, seconds) {
+  var text = String(url || "");
+  if (text.indexOf("https://") !== 0) return "";
+  return await stagePlaylistHandle(singleSegmentPlaylist(text, seconds));
+}
+
+// ---------- SoundCloud ----------
+
+var scSessionCid = "";
+
+async function fetchSoundCloudClientId() {
+  var home = await httpCall({
+    url: "https://soundcloud.com/",
+    headers: { "User-Agent": CHROME_UA, Accept: "text/html" },
+    timeoutMs: 15000
+  });
+  if (home.status < 200 || home.status >= 400) return "";
+  var html = String(home.body || "");
+  var inline = /client_id\s*[:=]\s*["']?([A-Za-z0-9]{20,})/.exec(html);
+  if (inline) return inline[1];
+  var urls = [];
+  var re = /https:\/\/a-v2\.sndcdn\.com\/assets\/[A-Za-z0-9_.-]+\.js/g;
+  var match;
+  while ((match = re.exec(html)) !== null && urls.length < 12) {
+    if (urls.indexOf(match[0]) < 0) urls.push(match[0]);
+  }
+  for (var i = 0; i < urls.length; i++) {
+    var script = await httpCall({ url: urls[i], headers: { "User-Agent": CHROME_UA }, timeoutMs: 15000 });
+    if (script.status < 200 || script.status >= 400) continue;
+    var hit = /client_id\s*[:=]\s*["']?([A-Za-z0-9]{20,})/.exec(String(script.body || ""));
+    if (hit) return hit[1];
+  }
+  return "";
+}
+
+async function scClientId(refresh) {
+  if (!refresh) {
+    if (scSessionCid) return scSessionCid;
+    var cached = await cacheGetJson("ffdl:sc:cid:v1");
+    if (cached && cached.id) {
+      scSessionCid = String(cached.id);
+      return scSessionCid;
+    }
+    scSessionCid = SOUNDCLOUD_FALLBACK_CLIENT_ID;
+    return scSessionCid;
+  }
+  var fresh = await fetchSoundCloudClientId();
+  if (!fresh) fresh = SOUNDCLOUD_FALLBACK_CLIENT_ID;
+  if (fresh) {
+    scSessionCid = fresh;
+    await cachePut("ffdl:sc:cid:v1", { id: fresh }, fresh === SOUNDCLOUD_FALLBACK_CLIENT_ID ? 3600 : 43200);
+  }
+  return scSessionCid || SOUNDCLOUD_FALLBACK_CLIENT_ID;
+}
+
+async function scApiGet(url) {
+  for (var attempt = 0; attempt < 2; attempt++) {
+    var cid = await scClientId(attempt > 0);
+    var sep = url.indexOf("?") >= 0 ? "&" : "?";
+    var response = await httpCall({
+      url: url + sep + "client_id=" + encodeURIComponent(cid),
+      headers: { "User-Agent": CHROME_UA, Accept: "application/json" },
+      timeoutMs: 15000
+    });
+    if (response.status === 429) {
+      fail("rate-limited", "SoundCloud asked us to slow down. Try again soon.");
+    }
+    if (response.status === 401 || response.status === 403) {
+      if (attempt === 0) continue;
+      return null;
+    }
+    if (response.status < 200 || response.status >= 300) return null;
+    try {
+      return JSON.parse(response.body || "{}");
+    } catch (error) {
+      return null;
+    }
+  }
+  return null;
+}
+
+function scUpgradeArtwork(url) {
+  var text = String(url || "");
+  if (text.indexOf("https://") !== 0) return "";
+  return text.replace(/-large\.(jpg|jpeg|png)/i, "-t500x500.$1").replace(/-badge\.(jpg|jpeg|png)/i, "-t500x500.$1");
+}
+
+function scUsableTranscodings(track) {
+  var list = track && track.media && Array.isArray(track.media.transcodings) ? track.media.transcodings : [];
+  var out = [];
+  for (var i = 0; i < list.length; i++) {
+    var item = list[i] || {};
+    var fmt = item.format || {};
+    var proto = String(fmt.protocol || "").toLowerCase();
+    var mime = String(fmt.mime_type || "").toLowerCase();
+    if (proto !== "hls" && proto !== "progressive") continue;
+    if (mime.indexOf("audio") !== 0) continue;
+    var url = String(item.url || "");
+    if (url.indexOf("https://") !== 0) continue;
+    out.push({
+      url: url,
+      proto: proto,
+      mime: mime,
+      preset: String(item.preset || "").toLowerCase(),
+      duration: Number(item.duration) || 0,
+      snipped: !!item.snipped
+    });
+  }
+  return out;
+}
+
+function scTranscodingScore(item) {
+  var score = item.snipped ? 0 : 1000;
+  score += item.proto === "hls" ? 200 : 100;
+  if (item.preset.indexOf("aac_160k") >= 0) score += 80;
+  else if (item.preset.indexOf("aac_96k") >= 0) score += 60;
+  else if (item.preset.indexOf("mp3_1_0") >= 0) score += 50;
+  else if (item.preset.indexOf("mp3_0_0") >= 0) score += 45;
+  else if (item.preset.indexOf("abr_sq") >= 0 || item.preset.indexOf("hq") >= 0) score += 40;
+  if (item.mime.indexOf("mpegurl") >= 0) score += 30;
+  if (item.mime.indexOf("audio/mp4") >= 0) score += 35;
+  return score;
+}
+
+function scPickTranscoding(track) {
+  var list = scUsableTranscodings(track);
+  if (list.length === 0) return null;
+  var best = list[0];
+  var bestScore = scTranscodingScore(best);
+  for (var i = 1; i < list.length; i++) {
+    var score = scTranscodingScore(list[i]);
+    if (score > bestScore) {
+      best = list[i];
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+function scTrackPreview(track) {
+  var list = scUsableTranscodings(track);
+  if (list.length === 0) return false;
+  for (var i = 0; i < list.length; i++) {
+    if (!list[i].snipped) return false;
+  }
+  return true;
+}
+
+async function searchSoundCloud(context, text, limit) {
+  var data = await scApiGet("https://api-v2.soundcloud.com/search/tracks?q=" + encodeURIComponent(text) + "&limit=" + encodeURIComponent(String(limit)) + "&linked_partitioning=1");
+  var rows = data && Array.isArray(data.collection) ? data.collection : [];
+  var out = [];
+  var seen = {};
+  for (var i = 0; i < rows.length && out.length < limit; i++) {
+    var row = rows[i] || {};
+    var id = String(row.id || "");
+    if (!/^\d{1,20}$/.test(id) || seen[id]) continue;
+    if (row.streamable === false) continue;
+    if (!scPickTranscoding(row)) continue;
+    var title = clean(row.title, 300);
+    if (!title) continue;
+    seen[id] = true;
+    var user = row.user || {};
+    var year = 0;
+    var ym = /^(\d{4})/.exec(String(row.created_at || ""));
+    if (ym) year = parseInt(ym[1], 10) || 0;
+    var preview = scTrackPreview(row);
+    out.push({
+      source: "soundcloud",
+      id: id,
+      title: title,
+      artist: cleanArtistName(user.username || user.full_name || ""),
+      album: clean(row.publisher_metadata && row.publisher_metadata.album_title ? row.publisher_metadata.album_title : "", 300),
+      year: year,
+      duration: preview ? PREVIEW_SECONDS : Math.max(1, Math.round((Number(row.duration) || 0) / 1000)),
+      preview: preview,
+      artwork: scUpgradeArtwork(row.artwork_url || user.avatar_url || ""),
+      pageUrl: String(row.permalink_url || "")
+    });
+  }
+  out.sort(function (a, b) {
+    return (a.preview ? 1 : 0) - (b.preview ? 1 : 0);
+  });
+  return out;
+}
+
+async function fetchSoundCloudTrack(context, id) {
+  var data = await scApiGet("https://api-v2.soundcloud.com/tracks/" + encodeURIComponent(id));
+  if (!data || String(data.id || "") !== String(id)) return null;
+  return data;
+}
+
+async function scTranscodeUrl(pick) {
+  for (var attempt = 0; attempt < 2; attempt++) {
+    var cid = await scClientId(attempt > 0);
+    var sep = pick.url.indexOf("?") >= 0 ? "&" : "?";
+    var response = await httpCall({
+      url: pick.url + sep + "client_id=" + encodeURIComponent(cid),
+      headers: { "User-Agent": CHROME_UA, Accept: "application/json" },
+      timeoutMs: 15000
+    });
+    if (response.status === 401 || response.status === 403) continue;
+    if (response.status < 200 || response.status >= 300) return "";
+    try {
+      var body = JSON.parse(response.body || "{}");
+      var url = String(body.url || "");
+      return url.indexOf("https://") === 0 ? url : "";
+    } catch (error) {
+      return "";
+    }
+  }
+  return "";
+}
+
+async function scPlaylistHandle(context, id) {
+  var track = await fetchSoundCloudTrack(context, id);
+  if (!track) fail("unavailable", "SoundCloud did not return this track.");
+  var pick = scPickTranscoding(track);
+  if (!pick) fail("unavailable", "SoundCloud protects this track, so it cannot be downloaded.");
+  var streamUrl = await scTranscodeUrl(pick);
+  if (!streamUrl) fail("unavailable", "SoundCloud did not give an audio stream for this track.");
+  if (pick.proto === "progressive") {
+    var seconds = pick.duration > 0 ? pick.duration / 1000 : (Number(track.duration) || 0) / 1000;
+    var direct = await directUrlPlaylistHandle(streamUrl, seconds);
+    if (!direct) fail("unavailable", "Could not prepare the SoundCloud audio stream.");
+    return direct;
+  }
+  var media = await httpCall({
+    url: streamUrl,
+    headers: { "User-Agent": CHROME_UA, Accept: "*/*" },
+    mode: "handle",
+    timeoutMs: 20000
+  });
+  if (!(media && media.status >= 200 && media.status < 300 && media.handle && media.handle.id)) {
+    fail("unavailable", "Could not fetch the SoundCloud audio playlist.");
+  }
+  return String(media.handle.id);
+}
+
+// ---------- Deezer ----------
+
+async function deezerGet(context, path) {
+  var response = await httpCall({
+    url: DEEZER_API_BASE + path,
+    headers: { "User-Agent": CHROME_UA, Accept: "application/json" },
+    timeoutMs: 15000
+  });
+  if (response.status === 429) fail("rate-limited", "Deezer asked us to slow down. Try again soon.");
+  if (response.status < 200 || response.status >= 300) return null;
+  var data = null;
+  try {
+    data = JSON.parse(response.body || "{}");
+  } catch (error) {
+    return null;
+  }
+  if (data && data.error) return null;
+  return data;
+}
+
+function deezerArtwork(item) {
+  if (!item) return "";
+  var urls = [item.cover_xl, item.cover_big, item.cover_medium, item.picture_xl, item.picture_big, item.cover];
+  for (var i = 0; i < urls.length; i++) {
+    var url = String(urls[i] || "");
+    if (url.indexOf("https://") === 0) return url;
+  }
+  return "";
+}
+
+function deezerYear(value) {
+  var match = /^(\d{4})/.exec(String(value || ""));
+  return match ? parseInt(match[1], 10) || 0 : 0;
+}
+
+function trimDeezerTrack(item) {
+  if (!item || !item.id) return null;
+  var artist = item.artist && item.artist.name ? item.artist.name : "";
+  var album = item.album && typeof item.album === "object" ? item.album : {};
+  var title = clean(item.title || item.title_short || "", 300);
+  if (!title) return null;
+  return {
+    source: "deezer",
+    id: String(item.id),
+    title: title,
+    artist: cleanArtistName(artist),
+    album: clean(album.title || "", 300),
+    year: deezerYear(item.release_date),
+    duration: PREVIEW_SECONDS,
+    preview: true,
+    artwork: deezerArtwork(item) || deezerArtwork(album),
+    pageUrl: String(item.link || ("https://www.deezer.com/track/" + item.id))
+  };
+}
+
+async function searchDeezer(context, text, limit) {
+  var data = await deezerGet(context, "/search?q=" + encodeURIComponent(text) + "&limit=" + encodeURIComponent(String(limit)));
+  var rows = data && Array.isArray(data.data) ? data.data : [];
+  var out = [];
+  var seen = {};
+  for (var i = 0; i < rows.length && out.length < limit; i++) {
+    var row = rows[i] || {};
+    if (!row.preview) continue;
+    var track = trimDeezerTrack(row);
+    if (!track || seen[track.id]) continue;
+    seen[track.id] = true;
+    out.push(track);
+  }
+  return out;
+}
+
+async function searchDeezerAlbums(context, text, limit) {
+  var data = await deezerGet(context, "/search/album?q=" + encodeURIComponent(text) + "&limit=" + encodeURIComponent(String(limit)));
+  var rows = data && Array.isArray(data.data) ? data.data : [];
+  var out = [];
+  var seen = {};
+  for (var i = 0; i < rows.length && out.length < limit; i++) {
+    var row = rows[i] || {};
+    var id = String(row.id || "");
+    if (!/^\d{1,20}$/.test(id) || seen[id]) continue;
+    var title = clean(row.title, 300);
+    if (!title) continue;
+    seen[id] = true;
+    out.push({
+      source: "deezer",
+      id: id,
+      title: title,
+      artist: cleanArtistName(row.artist && row.artist.name ? row.artist.name : ""),
+      releaseType: "Album",
+      year: deezerYear(row.release_date),
+      artwork: deezerArtwork(row),
+      pageUrl: String(row.link || ("https://www.deezer.com/album/" + id))
+    });
+  }
+  return out;
+}
+
+async function fetchDeezerTrack(context, id) {
+  var data = await deezerGet(context, "/track/" + encodeURIComponent(id));
+  if (!data || String(data.id || "") !== String(id)) return null;
+  return data;
+}
+
+async function fetchDeezerAlbum(context, id) {
+  var album = await deezerGet(context, "/album/" + encodeURIComponent(id));
+  if (!album || String(album.id || "") !== String(id)) return null;
+  var tracks = album.tracks && Array.isArray(album.tracks.data) ? album.tracks.data : [];
+  var list = await deezerGet(context, "/album/" + encodeURIComponent(id) + "/tracks?limit=100");
+  if (list && Array.isArray(list.data) && list.data.length > 0) tracks = list.data;
+  return { album: album, tracks: tracks };
+}
+
+async function deezerPlaylistHandle(context, id) {
+  var data = await fetchDeezerTrack(context, id);
+  if (!data) fail("unavailable", "Deezer did not return this track.");
+  var preview = String(data.preview || "");
+  if (preview.indexOf("https://") !== 0) fail("unavailable", "Deezer did not give a preview for this track.");
+  var handle = await directUrlPlaylistHandle(preview, PREVIEW_SECONDS);
+  if (!handle) fail("unavailable", "Could not prepare the Deezer preview stream.");
+  return handle;
+}
+
+// ---------- Audiomack ----------
+
+async function randomHex(bytes) {
+  try {
+    var random = await caye.crypto.random({ bytes: bytes, output: "hex" });
+    return String(random && random.value ? random.value : random);
+  } catch (error) {
+    var out = "";
+    for (var i = 0; i < bytes * 2; i++) out += Math.floor(Math.random() * 16).toString(16);
+    return out;
+  }
+}
+
+function oauthEncode(value) {
+  return encodeURIComponent(String(value)).replace(/[!'()*]/g, function (c) {
+    return "%" + c.charCodeAt(0).toString(16).toUpperCase();
+  });
+}
+
+function baseStringUri(url) {
+  var text = String(url || "").split("#")[0].split("?")[0];
+  var match = /^(https?):\/\/([^\/]+)(\/.*)?$/i.exec(text);
+  if (!match) return text;
+  var scheme = match[1].toLowerCase();
+  var host = match[2].toLowerCase();
+  if (scheme === "https" && /:443$/.test(host)) host = host.slice(0, -4);
+  if (scheme === "http" && /:80$/.test(host)) host = host.slice(0, -3);
+  return scheme + "://" + host + (match[3] || "/");
+}
+
+function hmacSha1Base64(keyText, dataText) {
+  var mac = caye.crypto.mac(
+    "sha1",
+    caye.encoding.utf8.encode(keyText),
+    caye.encoding.utf8.encode(dataText),
+    { output: "base64" }
+  );
+  if (typeof mac === "string") return mac;
+  if (mac && typeof mac.value === "string") return mac.value;
+  if (mac && typeof mac.base64 === "string") return mac.base64;
+  if (mac && typeof mac.length === "number") {
+    try {
+      return String(caye.encoding.base64.encode(mac));
+    } catch (error) {}
+  }
+  return String(mac || "");
+}
+
+async function audiomackSignedUrl(method, path, query) {
+  var url = AUDIOMACK_API_BASE + path;
+  var oauth = {
+    oauth_consumer_key: AUDIOMACK_CONSUMER_KEY,
+    oauth_nonce: await randomHex(12),
+    oauth_signature_method: "HMAC-SHA1",
+    oauth_timestamp: String(Math.floor(Date.now() / 1000)),
+    oauth_version: "1.0"
+  };
+  var all = {};
+  var key;
+  var source = query || {};
+  for (key in source) {
+    if (!Object.prototype.hasOwnProperty.call(source, key)) continue;
+    var value = source[key];
+    if (value === undefined || value === null || value === "" || value === 0 || value === "0") continue;
+    all[key] = String(value);
+  }
+  for (key in oauth) {
+    if (Object.prototype.hasOwnProperty.call(oauth, key)) all[key] = String(oauth[key]);
+  }
+  var pairs = [];
+  for (key in all) {
+    if (Object.prototype.hasOwnProperty.call(all, key)) pairs.push([oauthEncode(key), oauthEncode(all[key])]);
+  }
+  pairs.sort(function (a, b) {
+    if (a[0] < b[0]) return -1;
+    if (a[0] > b[0]) return 1;
+    if (a[1] < b[1]) return -1;
+    if (a[1] > b[1]) return 1;
+    return 0;
+  });
+  var normalized = "";
+  for (var i = 0; i < pairs.length; i++) {
+    if (i > 0) normalized += "&";
+    normalized += pairs[i][0] + "=" + pairs[i][1];
+  }
+  var base = String(method || "GET").toUpperCase() + "&" + oauthEncode(baseStringUri(url)) + "&" + oauthEncode(normalized);
+  var signingKey = oauthEncode(AUDIOMACK_CONSUMER_SECRET) + "&";
+  all.oauth_signature = hmacSha1Base64(signingKey, base);
+  var keys = Object.keys(all).sort();
+  var parts = [];
+  for (var k = 0; k < keys.length; k++) parts.push(oauthEncode(keys[k]) + "=" + oauthEncode(all[keys[k]]));
+  return baseStringUri(url) + "?" + parts.join("&");
+}
+
+async function audiomackCall(context, method, path, query) {
+  var verb = String(method || "GET").toUpperCase();
+  var url = await audiomackSignedUrl(verb, path, query);
+  var response = await httpCall({
+    url: url,
+    method: verb,
+    headers: {
+      Accept: "application/json; charset=utf-8",
+      "User-Agent": CHROME_UA,
+      Origin: "https://audiomack.com",
+      Referer: "https://audiomack.com/"
+    },
+    timeoutMs: 20000
+  });
+  if (response.status === 429) fail("rate-limited", "Audiomack asked us to slow down. Try again soon.");
+  return response;
+}
+
+function unwrapAmObject(data) {
+  if (!data) return null;
+  if (Array.isArray(data)) return data[0] && typeof data[0] === "object" ? data[0] : null;
+  if (typeof data !== "object") return null;
+  if (data.results !== undefined && data.results !== null) {
+    if (Array.isArray(data.results)) return data.results[0] && typeof data.results[0] === "object" ? data.results[0] : null;
+    if (typeof data.results === "object") return data.results;
+  }
+  return data;
+}
+
+function unwrapAmList(data) {
+  if (Array.isArray(data)) return data;
+  if (data && typeof data === "object") {
+    if (Array.isArray(data.results)) return data.results;
+    if (Array.isArray(data.data)) return data.data;
+    if (Array.isArray(data.music)) return data.music;
+    if (Array.isArray(data.tracks)) return data.tracks;
+  }
+  return [];
+}
+
+function amStreamUrl(value) {
+  var url = String(value || "").trim();
+  if (!url) return "";
+  if (url.indexOf("//") === 0) url = "https:" + url;
+  if (url.indexOf("https://") !== 0) return "";
+  return url;
+}
+
+function amPlayUrlFrom(data) {
+  if (typeof data === "string") return amStreamUrl(data);
+  if (data && typeof data === "object") {
+    var keys = ["signedUrl", "signed_url", "streaming_url", "streamUrl", "url"];
+    for (var i = 0; i < keys.length; i++) {
+      var found = amStreamUrl(data[keys[i]]);
+      if (found) return found;
+    }
+    if (data.results !== undefined && data.results !== null) {
+      var nested = amPlayUrlFrom(data.results);
+      if (nested) return nested;
+    }
+  }
+  return "";
+}
+
+function amErrorDetail(body) {
+  var text = String(body || "").trim();
+  if (!text) return "";
+  try {
+    var data = JSON.parse(text);
+    return clean(data.message || data.error_description || data.error || data.detail || "", 160);
+  } catch (error) {
+    return clean(text, 160);
+  }
+}
+
+function amYear(track) {
+  var raw = Number(track && (track.year || track.released || track.release_date || track.original_release_date) || 0);
+  if (!(raw > 0)) raw = 0;
+  if (raw > 1000000000000) raw = Math.floor(raw / 1000);
+  if (raw > 100000000000) raw = Math.floor(raw / 1000);
+  if (raw > 0 && raw < 100000000000) {
+    var date = new Date(raw * 1000);
+    var year = date.getUTCFullYear();
+    if (year >= 1900 && year <= 2100) return year;
+  }
+  var match = /^(19|20)\d{2}/.exec(String((track && (track.released || track.release_date || track.original_release_date)) || ""));
+  return match ? parseInt(match[0], 10) : 0;
+}
+
+function amIsPlusOnly(track) {
+  var audiomod = String(track && track.audiomod || "").toLowerCase();
+  return !!(track && (track.plusOnly === true || audiomod === "plus-only" || String(track.premium_user_only || "").toLowerCase() === "yes"));
+}
+
+function amTrackPage(track) {
+  var uploader = track && track.uploader && typeof track.uploader === "object" ? track.uploader : {};
+  var uploaderSlug = clean(track.uploaderSlug || uploader.url_slug || track.uploader_url_slug, 120);
+  var urlSlug = clean(track.urlSlug || track.url_slug, 200);
+  if (!uploaderSlug || !urlSlug) return "";
+  return "https://audiomack.com/" + encodeURIComponent(uploaderSlug) + "/song/" + encodeURIComponent(urlSlug);
+}
+
+function amTrackFromRow(row) {
+  if (!row || typeof row !== "object") return null;
+  var id = String(row.id || "").trim();
+  if (!/^\d{1,20}$/.test(id)) return null;
+  var title = clean(row.title, 300);
+  if (!title) return null;
+  var uploader = row.uploader && typeof row.uploader === "object" ? row.uploader : {};
+  var artwork = String(row.image || row.image_base || row.artwork || uploader.image || (row.album_details && row.album_details.image) || "").trim();
+  if (artwork.indexOf("//") === 0) artwork = "https:" + artwork;
+  if (artwork.indexOf("https://") !== 0) artwork = "";
+  var durationSeconds = Math.round(Number(row.durationSeconds !== undefined ? row.durationSeconds : row.duration) || 0);
+  var preview = !!row.preview && String(row.preview).toLowerCase() !== "0" && String(row.preview).toLowerCase() !== "false";
+  if (preview) durationSeconds = PREVIEW_SECONDS;
+  return {
+    source: "audiomack",
+    id: id,
+    title: title,
+    artist: cleanArtistName(row.artist || uploader.name || ""),
+    album: clean(row.album || (row.album_details && row.album_details.title) || "", 300),
+    year: amYear(row),
+    duration: durationSeconds,
+    preview: preview,
+    artwork: artwork,
+    pageUrl: amTrackPage(row),
+    type: String(row.type || "song").toLowerCase(),
+    plusOnly: amIsPlusOnly(row),
+    geoRestricted: row.geo_restricted === true || String(row.geo_restricted || "").toLowerCase() === "true"
+  };
+}
+
+async function searchAudiomack(context, text, limit) {
+  var response = await audiomackCall(context, "GET", "/search", { q: text, show: "songs", sort: "popular", limit: limit });
+  if (response.status < 200 || response.status >= 300) return [];
+  var data = null;
+  try {
+    data = JSON.parse(response.body || "{}");
+  } catch (error) {
+    return [];
+  }
+  var rows = unwrapAmList(data);
+  var out = [];
+  var seen = {};
+  for (var i = 0; i < rows.length && out.length < limit; i++) {
+    var track = amTrackFromRow(rows[i]);
+    if (!track || seen[track.id]) continue;
+    if (track.type && track.type !== "song") continue;
+    if (track.plusOnly || track.geoRestricted) continue;
+    seen[track.id] = true;
+    out.push(track);
+  }
+  out.sort(function (a, b) {
+    return (a.preview ? 1 : 0) - (b.preview ? 1 : 0);
+  });
+  return out;
+}
+
+async function fetchAudiomackTrack(context, id) {
+  var response = await audiomackCall(context, "GET", "/music/" + encodeURIComponent(id), {});
+  if (response.status < 200 || response.status >= 300) return null;
+  var data = null;
+  try {
+    data = JSON.parse(response.body || "null");
+  } catch (error) {
+    return null;
+  }
+  var raw = unwrapAmObject(data);
+  if (!raw) return null;
+  var track = amTrackFromRow(raw);
+  if (!track || track.id !== String(id)) return null;
+  return track;
+}
+
+async function fetchAudiomackPlayUrl(context, id) {
+  var attempts = [
+    { method: "POST", path: "/music/" + encodeURIComponent(id) + "/play", query: { hq: "true", session: "caye-" + (await randomHex(8)) } },
+    { method: "GET", path: "/music/play/" + encodeURIComponent(id), query: { environment: "desktop-web", hq: "true", section: "/search" } }
+  ];
+  var lastDetail = "";
+  for (var i = 0; i < attempts.length; i++) {
+    var response = await audiomackCall(context, attempts[i].method, attempts[i].path, attempts[i].query);
+    if (response.status < 200 || response.status >= 300) {
+      lastDetail = amErrorDetail(response.body);
+      continue;
+    }
+    try {
+      var body = JSON.parse(response.body || "null");
+      var url = amPlayUrlFrom(body);
+      if (url) return url;
+    } catch (error) {}
+  }
+  if (/plus|unauthor|not authorized|premium|restricted/i.test(lastDetail)) {
+    fail("unavailable", "Audiomack did not allow playback for this track. It may need Audiomack Plus, or it may be restricted in your region.");
+  }
+  fail("unavailable", "Audiomack did not return a playable stream for this track." + (lastDetail ? " " + lastDetail : ""));
+}
+
+async function amPlaylistHandle(context, id, seconds) {
+  var url = await fetchAudiomackPlayUrl(context, id);
+  var handle = await directUrlPlaylistHandle(url, seconds);
+  if (!handle) fail("unavailable", "Could not prepare the Audiomack audio stream.");
+  return handle;
+}
+
+// ---------- Search merging and stream dispatch ----------
+
+async function searchYtmTracks(context, text, limit) {
+  var rows = await searchSongs(context, text, limit);
+  var out = [];
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    out.push({
+      source: "ytm",
+      id: row.videoId,
+      title: row.title,
+      artist: row.artist,
+      album: row.album,
+      year: row.year,
+      duration: row.duration,
+      preview: false,
+      artwork: row.thumbnail,
+      pageUrl: "https://music.youtube.com/watch?v=" + row.videoId
+    });
+  }
+  return out;
+}
+
+async function searchYtmAlbums(context, text, limit) {
+  var rows = await searchAlbums(context, text, limit);
+  var out = [];
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    out.push({
+      source: "ytm",
+      id: row.browseId,
+      title: row.title,
+      artist: row.artist,
+      releaseType: row.releaseType,
+      year: row.year,
+      artwork: row.thumbnail,
+      pageUrl: "https://music.youtube.com/browse/" + row.browseId
+    });
+  }
+  return out;
+}
+
+function sourceQuotas(limit) {
+  var total = Math.max(1, limit);
+  var quotas = {};
+  quotas.ytm = Math.max(1, Math.ceil(total * 0.40));
+  quotas.soundcloud = Math.max(1, Math.ceil(total * 0.25));
+  quotas.audiomack = Math.max(1, Math.ceil(total * 0.20));
+  quotas.deezer = Math.max(1, total - quotas.ytm - quotas.soundcloud - quotas.audiomack);
+  return quotas;
+}
+
+function mergeTrackLists(lists, limit, quotas) {
+  var merged = [];
+  var used = {};
+  var rounds = 0;
+  var s;
+  for (s = 0; s < SOURCE_ORDER.length; s++) {
+    var name = SOURCE_ORDER[s];
+    var cap = quotas && quotas[name] ? quotas[name] : limit;
+    var have = lists[name] ? lists[name].length : 0;
+    var count = Math.min(cap, have);
+    if (count > rounds) rounds = count;
+  }
+  for (var round = 0; round < rounds && merged.length < limit; round++) {
+    for (s = 0; s < SOURCE_ORDER.length && merged.length < limit; s++) {
+      var source = SOURCE_ORDER[s];
+      var list = lists[source] || [];
+      var limitForSource = quotas && quotas[source] ? quotas[source] : limit;
+      if (round >= limitForSource || round >= list.length) continue;
+      var key = source + ":" + list[round].id;
+      if (used[key]) continue;
+      used[key] = true;
+      merged.push(list[round]);
+    }
+  }
+  for (s = 0; s < SOURCE_ORDER.length && merged.length < limit; s++) {
+    var restSource = SOURCE_ORDER[s];
+    var rest = lists[restSource] || [];
+    for (var i = 0; i < rest.length && merged.length < limit; i++) {
+      var restKey = restSource + ":" + rest[i].id;
+      if (used[restKey]) continue;
+      used[restKey] = true;
+      merged.push(rest[i]);
+    }
+  }
+  return merged.slice(0, limit);
+}
+
+async function searchAllTracks(context, text, limit) {
+  var quotas = sourceQuotas(limit);
+  var jobs = [
+    { source: "ytm", run: function () { return searchYtmTracks(context, text, limit); } },
+    { source: "soundcloud", run: function () { return searchSoundCloud(context, text, limit); } },
+    { source: "audiomack", run: function () { return searchAudiomack(context, text, limit); } },
+    { source: "deezer", run: function () { return searchDeezer(context, text, limit); } }
+  ];
+  var results = await Promise.all(jobs.map(function (job) {
+    return job.run().then(function (items) {
+      return { source: job.source, items: Array.isArray(items) ? items : [], error: null };
+    }, function (error) {
+      return { source: job.source, items: [], error: error };
+    });
+  }));
+  var lists = {};
+  var errors = [];
+  for (var i = 0; i < results.length; i++) {
+    lists[results[i].source] = results[i].items;
+    if (results[i].error) errors.push(results[i].error);
+  }
+  return { items: mergeTrackLists(lists, limit, quotas), errors: errors };
+}
+
+async function searchAllAlbums(context, text, limit) {
+  var ytmQuota = Math.max(1, Math.ceil(limit * 0.7));
+  var deezerQuota = Math.max(1, limit - ytmQuota);
+  var results = await Promise.all([
+    searchYtmAlbums(context, text, limit).then(function (items) {
+      return { source: "ytm", items: Array.isArray(items) ? items : [], error: null };
+    }, function (error) {
+      return { source: "ytm", items: [], error: error };
+    }),
+    searchDeezerAlbums(context, text, limit).then(function (items) {
+      return { source: "deezer", items: Array.isArray(items) ? items : [], error: null };
+    }, function (error) {
+      return { source: "deezer", items: [], error: error };
+    })
+  ]);
+  var lists = {};
+  var errors = [];
+  for (var i = 0; i < results.length; i++) {
+    lists[results[i].source] = results[i].items;
+    if (results[i].error) errors.push(results[i].error);
+  }
+  var ytmList = lists.ytm || [];
+  var deezerList = lists.deezer || [];
+  var merged = [];
+  var used = {};
+  var rounds = Math.max(
+    Math.min(ytmQuota, ytmList.length),
+    Math.min(deezerQuota, deezerList.length)
+  );
+  for (var round = 0; round < rounds && merged.length < limit; round++) {
+    if (round < ytmQuota && round < ytmList.length) {
+      merged.push(ytmList[round]);
+      used["ytm:" + ytmList[round].id] = true;
+    }
+    if (merged.length < limit && round < deezerQuota && round < deezerList.length) {
+      merged.push(deezerList[round]);
+      used["deezer:" + deezerList[round].id] = true;
+    }
+  }
+  var rest = ytmList.concat(deezerList);
+  for (var r = 0; r < rest.length && merged.length < limit; r++) {
+    var key = rest[r].source + ":" + rest[r].id;
+    if (used[key]) continue;
+    used[key] = true;
+    merged.push(rest[r]);
+  }
+  return { items: merged.slice(0, limit), errors: errors };
+}
+
+async function trackPlaylistHandle(context, job, track) {
+  var source = normalizeSource((track && track.source) || (job && job.source));
+  var targetId = String((track && (track.targetId || track.videoId)) || (job && job.targetId) || "");
+  if (source === "deezer") return await deezerPlaylistHandle(context, targetId);
+  if (source === "soundcloud") return await scPlaylistHandle(context, targetId);
+  if (source === "audiomack") return await amPlaylistHandle(context, targetId, Number(track && track.duration) || 0);
+  return await audioPlaylistHandle(context, targetId);
+}
+
 // ---------- Text matching ----------
 
 function normText(value) {
@@ -677,8 +1575,10 @@ async function mbSearchRecording(context, title, artist) {
       var sim = titleSim(title, rec.title);
       var score = Number(rec.score) || 0;
       if (sim < 0.45) continue;
+      // Do not take a recording from a different artist, even when the title is the same.
+      if (by && titleSim(by, mbArtistCredit(rec["artist-credit"])) < 0.5) continue;
       var rank = score + 25 * sim + (sim >= 0.95 ? 10 : 0);
-      if (by && titleSim(by, mbArtistCredit(rec["artist-credit"])) >= 0.5) rank += 8;
+      if (by) rank += 8;
       if (rank > bestRank) {
         bestRank = rank;
         best = rec;
@@ -751,6 +1651,7 @@ async function mbSearchRelease(context, album, artist, preferTracks) {
     var r = list[i] || {};
     if (!r.id) continue;
     if (titleSim(album, r.title) < 0.4) continue;
+    if (by && titleSim(artist, mbArtistCredit(r["artist-credit"])) < 0.5) continue;
     var rank = releaseRank(album, artist, preferTracks, r);
     if (rank > bestRank) {
       bestRank = rank;
@@ -981,11 +1882,10 @@ function buildComment(track) {
   return clean(parts.join(" | "), 900);
 }
 
-// Values for the MP3 and FLAC tools: 16 values (output, cover codec, 14 tags).
-// The audio playlist and cover art travel as input handles.
-function richValues(track, outPath, coverCodec) {
+// Values for the MP3 and FLAC tools: 15 values (cover codec, 14 tags).
+// The audio playlist, cover art and output travel as handles.
+function richValues(track, coverCodec) {
   return {
-    t_out: outPath,
     t_cover_fmt: coverCodec,
     t_title: "title=" + track.title,
     t_artist: "artist=" + track.artist,
@@ -1004,11 +1904,11 @@ function richValues(track, outPath, coverCodec) {
   };
 }
 
-// Values for the M4A tool: 12 values (output, cover codec, 10 iTunes tags).
-function appleValues(track, outPath, coverCodec) {
+// Values for the M4A tool: 11 values (cover codec, 10 iTunes tags).
+// The audio playlist, cover art and output travel as handles.
+function appleValues(track, coverCodec) {
   var copyright = [track.label, track.catno].filter(Boolean).join(" · ");
   return {
-    t_out: outPath,
     t_cover_fmt: coverCodec,
     t_title: "title=" + track.title,
     t_artist: "artist=" + track.artist,
@@ -1028,19 +1928,27 @@ function appleValues(track, outPath, coverCodec) {
 function finalTrackMeta(base, mb, mbX, dgX, dgTrack) {
   var title = base.title;
   if (mb && mb.title && titleSim(base.title, mb.title) >= 0.6) title = mb.title;
-  var artist = (mb && mb.artist) || base.artist || (dgTrack && dgTrack.artist) || "";
-  var album = (mb && mb.album) || base.album || "";
-  var albumArtist = (mb && mb.albumArtist) || base.albumArtist || base.artist || "";
-  var date = (mb && mb.date) || (mbX && mbX.date) || (dgX && dgX.date) || (base.year > 0 ? String(base.year) : "");
-  var genre = (mbX && mbX.genre) || (dgX && dgX.genre) || "";
-  var label = (mbX && mbX.label) || (dgX && dgX.label) || "";
-  var catno = (mbX && mbX.catno) || (dgX && dgX.catno) || "";
-  var trackNo = mb ? mb.trackNo : (base.trackNo || 0);
-  var trackTotal = mb ? mb.trackTotal : (base.trackTotal || 0);
-  var discNo = mb ? mb.discNo : (base.discNo || 0);
-  var discTotal = mb ? mb.discTotal : (base.discTotal || 0);
+  // MusicBrainz data applies only when the release has the same artist as the track, and
+  // (when the source names an album) a release with the same album title. A busy
+  // MusicBrainz reply must never replace the source data with an unrelated release.
+  var mbArtistOk = !!(mb && mb.artist && (!base.artist || titleSim(base.artist, mb.artist) >= 0.5));
+  var mbAlbumOk = !!(mbArtistOk && mb.album && (!base.album || titleSim(base.album, mb.album) >= 0.5));
+  var artist = (mbArtistOk && mb.artist) || base.artist || (dgTrack && dgTrack.artist) || "";
+  var album = (mbAlbumOk && mb.album) || base.album || (mbArtistOk && mb.album) || "";
+  var albumArtist = (mbAlbumOk && mb.albumArtist) || base.albumArtist || base.artist || (mbArtistOk && mb.albumArtist) || "";
+  var date = (mbAlbumOk && mb.date) || (mbAlbumOk && mbX && mbX.date) || (dgX && dgX.date) || (base.year > 0 ? String(base.year) : "");
+  var genre = (mbAlbumOk && mbX && mbX.genre) || (dgX && dgX.genre) || "";
+  var label = (mbAlbumOk && mbX && mbX.label) || (dgX && dgX.label) || "";
+  var catno = (mbAlbumOk && mbX && mbX.catno) || (dgX && dgX.catno) || "";
+  var trackNo = mbAlbumOk ? mb.trackNo : (base.trackNo || 0);
+  var trackTotal = mbAlbumOk ? mb.trackTotal : (base.trackTotal || 0);
+  var discNo = mbAlbumOk ? mb.discNo : (base.discNo || 0);
+  var discTotal = mbAlbumOk ? mb.discTotal : (base.discTotal || 0);
   return {
-    videoId: base.videoId,
+    source: base.source || "ytm",
+    targetId: base.targetId || base.videoId || "",
+    videoId: base.videoId || "",
+    preview: !!base.preview,
     file: base.file,
     duration: base.duration || 0,
     title: clean(title || base.title, 300),
@@ -1051,12 +1959,12 @@ function finalTrackMeta(base, mb, mbX, dgX, dgTrack) {
     genre: clean(genre, 80),
     track: trackNo > 0 ? String(trackNo) + (trackTotal > 0 ? "/" + trackTotal : "") : "",
     disc: discNo > 0 ? String(discNo) + (discTotal > 0 ? "/" + discTotal : "") : "",
-    isrc: clean(mb && mb.isrc ? mb.isrc : "", 30),
+    isrc: clean(mbArtistOk && mb.isrc ? mb.isrc : "", 30),
     label: clean(label, 120),
     catno: clean(catno, 60),
-    mbTrackId: mb && mb.mbTrackId ? mb.mbTrackId : "",
-    mbAlbumId: mb && mb.mbAlbumId ? mb.mbAlbumId : "",
-    mbArtistId: mb && mb.mbArtistId ? mb.mbArtistId : "",
+    mbTrackId: mbArtistOk && mb.mbTrackId ? mb.mbTrackId : "",
+    mbAlbumId: mbAlbumOk && mb.mbAlbumId ? mb.mbAlbumId : "",
+    mbArtistId: mbArtistOk && mb.mbArtistId ? mb.mbArtistId : "",
     discogsId: dgX && dgX.id ? dgX.id : "",
     fallbackCover: base.fallbackCover || ""
   };
@@ -1085,9 +1993,63 @@ function thumbUrl(videoId) {
   return "https://i.ytimg.com/vi/" + encodeURIComponent(videoId) + "/hqdefault.jpg";
 }
 
-async function planTrack(context, job, format, token) {
-  var videoId = job.targetId;
-  var hints = job.hints || {};
+// Reads the base track details from the download's source. Each source returns the same
+// shape: title, artist, album, year, duration, preview and artwork.
+async function planBaseTrack(context, job, hints) {
+  var source = normalizeSource(job.source);
+  var id = String(job.targetId || "");
+  if (source === "deezer") {
+    var deezer = await fetchDeezerTrack(context, id);
+    if (!deezer) fail("not-found", "Deezer did not find this track.");
+    var dz = trimDeezerTrack(deezer);
+    if (!dz) fail("not-found", "Deezer did not find this track.");
+    if (!deezer.preview) fail("unavailable", "Deezer did not give a preview for this track.");
+    return {
+      title: dz.title,
+      artist: dz.artist,
+      album: dz.album || clean(hints.al, 300),
+      year: dz.year || (parseInt(hints.y, 10) || 0),
+      duration: PREVIEW_SECONDS,
+      preview: true,
+      artwork: dz.artwork || ""
+    };
+  }
+  if (source === "soundcloud") {
+    var sc = await fetchSoundCloudTrack(context, id);
+    if (!sc) fail("not-found", "SoundCloud did not find this track.");
+    if (!scPickTranscoding(sc)) fail("unavailable", "SoundCloud protects this track, so it cannot be downloaded.");
+    var preview = scTrackPreview(sc);
+    var fullDuration = Math.max(1, Math.round((Number(sc.duration) || 0) / 1000));
+    var year = 0;
+    var match = /^(\d{4})/.exec(String(sc.created_at || ""));
+    if (match) year = parseInt(match[1], 10) || 0;
+    var user = sc.user || {};
+    return {
+      title: clean(sc.title, 300) || clean(hints.t, 300),
+      artist: cleanArtistName(user.username || user.full_name || "") || clean(hints.a, 300),
+      album: clean(sc.publisher_metadata && sc.publisher_metadata.album_title ? sc.publisher_metadata.album_title : hints.al, 300),
+      year: year || (parseInt(hints.y, 10) || 0),
+      duration: preview ? PREVIEW_SECONDS : (fullDuration || (parseInt(hints.d, 10) || 0)),
+      preview: preview,
+      artwork: scUpgradeArtwork(sc.artwork_url || user.avatar_url || "")
+    };
+  }
+  if (source === "audiomack") {
+    var am = await fetchAudiomackTrack(context, id);
+    if (!am) fail("not-found", "Audiomack did not find this track.");
+    if (am.plusOnly) fail("unavailable", "This track needs Audiomack Plus, so Caye cannot download it.");
+    return {
+      title: am.title || clean(hints.t, 300),
+      artist: am.artist || clean(hints.a, 300),
+      album: am.album || clean(hints.al, 300),
+      year: am.year || (parseInt(hints.y, 10) || 0),
+      duration: am.preview ? PREVIEW_SECONDS : (am.duration || (parseInt(hints.d, 10) || 0)),
+      preview: am.preview,
+      artwork: am.artwork || ""
+    };
+  }
+  // YouTube Music
+  var videoId = id;
   var info = await songInfo(context, videoId);
   var title = (info && info.title) || clean(hints.t, 300);
   var artist = (info && info.artist) || clean(hints.a, 300);
@@ -1115,6 +2077,24 @@ async function planTrack(context, job, format, token) {
     } catch (error) {}
   }
   if (!title) fail("not-found", "Could not read the details for this YouTube Music track.");
+  return {
+    title: title,
+    artist: artist,
+    album: album,
+    year: parseInt(hints.y, 10) || 0,
+    duration: runtime,
+    preview: false,
+    artwork: artwork
+  };
+}
+
+async function planTrack(context, job, format, token) {
+  var source = normalizeSource(job.source);
+  var hints = job.hints || {};
+  var base = await planBaseTrack(context, job, hints);
+  var title = base.title;
+  var artist = base.artist;
+  var album = base.album;
 
   // MusicBrainz: first the recording, then its release.
   var mb = null;
@@ -1152,34 +2132,60 @@ async function planTrack(context, job, format, token) {
     } catch (error) {}
   }
 
-  var base = {
-    videoId: videoId,
+  var baseMeta = {
+    source: source,
+    targetId: String(job.targetId || ""),
+    videoId: source === "ytm" ? String(job.targetId || "") : "",
     file: "",
-    duration: runtime,
+    duration: base.duration || 0,
     title: title,
     artist: artist,
     album: album || (dgX && dgX.title) || "",
     albumArtist: artist,
-    year: parseInt(hints.y, 10) || 0,
+    year: base.year || 0,
     trackNo: 0,
     trackTotal: 0,
     discNo: 0,
     discTotal: 0,
-    fallbackCover: artwork || thumbUrl(videoId)
+    preview: !!base.preview,
+    fallbackCover: base.artwork || (source === "ytm" ? thumbUrl(job.targetId) : "")
   };
-  var meta = finalTrackMeta(base, mb, mbX, dgX, dgTrack);
+  var meta = finalTrackMeta(baseMeta, mb, mbX, dgX, dgTrack);
   var fileArtist = sanitizeFileName(firstArtist(meta.artist) || meta.artist || "Track", 40);
   var fileTitle = sanitizeFileName(meta.title, 70);
   meta.file = uniqueName(fileArtist + " - " + fileTitle + "." + format.ext, {});
   meta.estimate = Math.max(4000, Math.round((meta.duration > 0 ? meta.duration : 210) * format.bytesPerSecond));
   return {
     coverUrl: coverArtUrl(release && release.id ? release.id : ""),
-    fallbackCoverUrl: base.fallbackCover,
+    fallbackCoverUrl: baseMeta.fallbackCover,
     tracks: [meta]
   };
 }
 
+// Finds MusicBrainz and Discogs metadata for an album once, for every track in it.
+async function albumMetadata(context, token, albumTitle, albumArtist, total) {
+  var release = null;
+  var mbX = null;
+  try {
+    var picked = await mbSearchRelease(context, albumTitle, albumArtist, total);
+    if (picked && picked.id) release = await mbRelease(context, picked.id);
+    if (release) mbX = releaseExtras(release);
+  } catch (error) {}
+  var dgRelease = null;
+  var dgX = null;
+  if (token) {
+    try {
+      dgRelease = await discogsFindRelease(context, token, albumArtist, albumTitle, albumTitle);
+      if (dgRelease) dgX = discogsExtras(dgRelease);
+    } catch (error) {}
+  }
+  return { release: release, mbX: mbX, dgRelease: dgRelease, dgX: dgX };
+}
+
 async function planAlbum(context, job, format, token) {
+  var source = normalizeSource(job.source);
+  if (source === "deezer") return await planDeezerAlbum(context, job, format, token);
+  if (source !== "ytm") fail("not-supported", "This source does not offer album downloads.");
   var hints = job.hints || {};
   var album = await browseAlbum(context, job.targetId);
   if (!album.tracks || album.tracks.length === 0) {
@@ -1189,25 +2195,11 @@ async function planAlbum(context, job, format, token) {
   var albumArtist = album.artist || clean(hints.a, 300);
   var albumYear = album.year || (parseInt(hints.y, 10) || 0);
   var total = album.tracks.length;
-
-  // MusicBrainz: one release lookup covers every track of the album.
-  var release = null;
-  var mbX = null;
-  try {
-    var picked = await mbSearchRelease(context, albumTitle, albumArtist, total);
-    if (picked && picked.id) release = await mbRelease(context, picked.id);
-    if (release) mbX = releaseExtras(release);
-  } catch (error) {}
-
-  // Discogs (only with a token).
-  var dgRelease = null;
-  var dgX = null;
-  if (token) {
-    try {
-      dgRelease = await discogsFindRelease(context, token, albumArtist, albumTitle, albumTitle);
-      if (dgRelease) dgX = discogsExtras(dgRelease);
-    } catch (error) {}
-  }
+  var extra = await albumMetadata(context, token, albumTitle, albumArtist, total);
+  var release = extra.release;
+  var mbX = extra.mbX;
+  var dgRelease = extra.dgRelease;
+  var dgX = extra.dgX;
 
   var used = {};
   var fallbackCover = album.artwork || album.tracks[0].thumbnail || thumbUrl(album.tracks[0].videoId);
@@ -1216,7 +2208,10 @@ async function planAlbum(context, job, format, token) {
     var t = album.tracks[i];
     var trackNo = i + 1;
     var base = {
+      source: "ytm",
+      targetId: t.videoId,
       videoId: t.videoId,
+      preview: false,
       file: "",
       duration: t.duration,
       title: t.title,
@@ -1250,6 +2245,87 @@ async function planAlbum(context, job, format, token) {
     var fileName = (mb && mb.discTotal > 1 ? String(mb.discNo) + "-" : "") + pad2(baseNo) + " - " + sanitizeFileName(meta.title, 70) + "." + format.ext;
     meta.file = uniqueName(fileName, used);
     meta.estimate = Math.max(4000, Math.round((meta.duration > 0 ? meta.duration : 210) * format.bytesPerSecond));
+    tracks.push(meta);
+  }
+  return {
+    coverUrl: coverArtUrl(release && release.id ? release.id : ""),
+    fallbackCoverUrl: fallbackCover,
+    tracks: tracks
+  };
+}
+
+async function planDeezerAlbum(context, job, format, token) {
+  var hints = job.hints || {};
+  var data = await fetchDeezerAlbum(context, job.targetId);
+  if (!data || !data.tracks || data.tracks.length === 0) {
+    fail("not-found", "This album has no tracks on Deezer.");
+  }
+  var album = data.album;
+  var albumTitle = clean(album.title || hints.t, 300);
+  var albumArtist = cleanArtistName(album.artist && album.artist.name ? album.artist.name : hints.a);
+  var albumYear = deezerYear(album.release_date) || (parseInt(hints.y, 10) || 0);
+  var fallbackCover = deezerArtwork(album);
+  var rows = [];
+  for (var r = 0; r < data.tracks.length; r++) {
+    var row = data.tracks[r] || {};
+    var rowTitle = clean(row.title || row.title_short || "", 300);
+    if (!rowTitle || !row.id || !row.preview) continue;
+    rows.push(row);
+  }
+  var total = rows.length;
+  if (total === 0) fail("not-found", "This album has no playable previews on Deezer.");
+  var extra = await albumMetadata(context, token, albumTitle, albumArtist, total);
+  var release = extra.release;
+  var mbX = extra.mbX;
+  var dgRelease = extra.dgRelease;
+  var dgX = extra.dgX;
+
+  var used = {};
+  var tracks = [];
+  for (var i = 0; i < rows.length; i++) {
+    var t = rows[i];
+    var trackNo = parseInt(t.track_position, 10) || (i + 1);
+    var discNo = parseInt(t.disk_number, 10) || 1;
+    var title = clean(t.title || t.title_short || "", 300);
+    var artist = cleanArtistName(t.artist && t.artist.name ? t.artist.name : "") || albumArtist;
+    var base = {
+      source: "deezer",
+      targetId: String(t.id),
+      videoId: "",
+      preview: true,
+      file: "",
+      duration: PREVIEW_SECONDS,
+      title: title,
+      artist: artist,
+      album: albumTitle,
+      albumArtist: albumArtist,
+      year: albumYear,
+      trackNo: trackNo,
+      trackTotal: total,
+      discNo: discNo,
+      discTotal: 1,
+      fallbackCover: fallbackCover
+    };
+    var mb = null;
+    if (release) {
+      mb = mbTrackFromRelease(release, {
+        recordingId: "",
+        title: title,
+        trackNo: trackNo,
+        discNo: discNo
+      });
+    }
+    var dgTrack = null;
+    if (dgRelease) {
+      try {
+        dgTrack = discogsTrack(dgRelease, title, trackNo);
+      } catch (error) {}
+    }
+    var meta = finalTrackMeta(base, mb, mbX, dgX, dgTrack);
+    var baseNo = mb && mb.trackNo > 0 ? mb.trackNo : trackNo;
+    var fileName = (mb && mb.discTotal > 1 ? String(mb.discNo) + "-" : "") + pad2(baseNo) + " - " + sanitizeFileName(meta.title, 70) + "." + format.ext;
+    meta.file = uniqueName(fileName, used);
+    meta.estimate = Math.max(4000, Math.round(PREVIEW_SECONDS * format.bytesPerSecond));
     tracks.push(meta);
   }
   return {
@@ -1407,8 +2483,97 @@ async function fetchImageHandle(url) {
   var res = await httpCall({ url: url, mode: "handle", timeoutMs: COVER_TIMEOUT_MS });
   if (!(res && res.status >= 200 && res.status < 300 && res.handle && res.handle.id)) return null;
   // Staged input files have no filename extension, so FFmpeg needs the cover codec.
-  var type = String((res.headers && res.headers["content-type"]) || "").toLowerCase();
-  return { id: res.handle.id, codec: type.indexOf("png") >= 0 ? "png" : "mjpeg" };
+  // The bundled FFmpeg decodes JPEG and PNG only.
+  var type = String((res.headers && res.headers["content-type"]) || (res.handle && res.handle.mediaType) || "").toLowerCase();
+  var codec = "";
+  if (type.indexOf("image/png") >= 0) codec = "png";
+  else if (type.indexOf("image/jpeg") >= 0 || type.indexOf("image/jpg") >= 0) codec = "mjpeg";
+  if (!codec) return null;
+  return { id: String(res.handle.id), codec: codec };
+}
+
+// Returns the packaged default cover as a FFmpeg input handle. It is the last cover choice
+// when the release has no cover on Cover Art Archive and the source artwork is not JPEG or PNG.
+async function defaultCoverHandle() {
+  try {
+    var asset = await caye.asset(DEFAULT_COVER_FILE);
+    if (asset && asset.id) return { id: String(asset.id), codec: "mjpeg" };
+  } catch (error) {}
+  return null;
+}
+
+// Creates the download folder when it does not exist yet. FFmpeg never writes to a folder
+// that Caye has not made, and Caye creates the folder on the first file save.
+async function ensureDestinationFolder(destination) {
+  var dir = String(destination || "").trim();
+  if (!dir) return { ok: false, problem: "The download has no save folder." };
+  try {
+    var entry = await caye.files.stat({ path: dir });
+    if (entry && entry.kind === "folder") return { ok: true };
+    if (entry && entry.kind) return { ok: false, problem: "The save path \"" + dir + "\" is not a folder." };
+  } catch (error) {}
+  try {
+    var made = await caye.files.mkdir({ path: dir });
+    if (made && made.status === "review") {
+      return { ok: false, problem: "Caye did not allow the plugin to create the download folder \"" + dir + "\". Approve write access for the folder, then try again." };
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, problem: "Caye could not create the download folder \"" + dir + "\": " + errorText(error) };
+  }
+}
+
+// Copies the FFmpeg output handle into the download folder in 1 MiB chunks.
+async function saveToolOutput(track, handleId, outPath) {
+  var offset = 0;
+  var first = true;
+  var wrote = false;
+  for (var guard = 0; guard < 4096; guard++) {
+    var chunk = null;
+    var readError = null;
+    try {
+      chunk = await caye.files.read({ handle: handleId, offset: offset, length: 1048576, encoding: "base64" });
+    } catch (error) {
+      readError = error;
+    }
+    if (readError) {
+      if (wrote) {
+        try { await caye.files.remove({ path: outPath }); } catch (removeError) {}
+      }
+      fail("unavailable", "Caye could not read the FFmpeg output for \"" + track.title + "\": " + errorText(readError));
+    }
+    var base64 = chunk && chunk.base64 ? String(chunk.base64) : "";
+    var size = chunk && typeof chunk.size === "number" ? chunk.size : 0;
+    var bytes = Math.floor(base64.replace(/=+$/, "").length * 3 / 4);
+    var next = chunk && typeof chunk.next === "number" && chunk.next > offset ? chunk.next : offset + bytes;
+    if (base64) {
+      var saved = null;
+      try {
+        saved = await caye.files.write({ path: outPath, base64: base64, mode: first ? "replace" : "append" });
+      } catch (error) {
+        if (wrote) {
+          try { await caye.files.remove({ path: outPath }); } catch (removeError) {}
+        }
+        fail("unavailable", "Caye could not save \"" + track.file + "\" in the download folder: " + errorText(error));
+      }
+      if (saved && saved.status === "review") {
+        if (wrote) {
+          try { await caye.files.remove({ path: outPath }); } catch (removeError) {}
+        }
+        fail("unavailable", "Caye did not allow saving \"" + track.file + "\" in the download folder. Approve write access for the download folder, then try again.");
+      }
+      first = false;
+      wrote = true;
+    }
+    if (size > 0) {
+      if (next >= size) break;
+    } else if (!base64 || next <= offset) {
+      break;
+    }
+    if (next <= offset) break;
+    offset = next;
+  }
+  if (!wrote) fail("unavailable", "FFmpeg did not write any audio for \"" + track.title + "\".");
 }
 
 // Runs one encode step. Returns true when the track index moved forward.
@@ -1427,9 +2592,10 @@ async function encodeNext(context, job) {
   job.tries = (job.tries || 0) + 1;
   await saveJob(job);
 
-  var srcHandle = await audioPlaylistHandle(context, track.videoId);
+  var srcHandle = await trackPlaylistHandle(context, job, track);
   if (!srcHandle) {
-    fail("unavailable", "YouTube Music did not give an audio stream for \"" + track.title + "\".");
+    var sourceName = SOURCE_LABEL[normalizeSource((track && track.source) || job.source)] || "The source";
+    fail("unavailable", sourceName + " did not give an audio stream for \"" + track.title + "\".");
   }
   var cover = await fetchImageHandle(plan.coverUrl);
   if (!cover && plan.fallbackCoverUrl && plan.fallbackCoverUrl !== plan.coverUrl) {
@@ -1438,19 +2604,20 @@ async function encodeNext(context, job) {
   if (!cover && track.fallbackCover && track.fallbackCover !== plan.fallbackCoverUrl) {
     cover = await fetchImageHandle(track.fallbackCover);
   }
+  if (!cover) cover = await defaultCoverHandle();
   if (!cover) {
     fail("unavailable", "Could not fetch the cover art for \"" + track.title + "\".");
   }
 
-  var outPath = joinPath(job.destination, track.file);
   var values = format.tags === "apple"
-    ? appleValues(track, outPath, cover.codec)
-    : richValues(track, outPath, cover.codec);
+    ? appleValues(track, cover.codec)
+    : richValues(track, cover.codec);
   var run = null;
   try {
     run = await caye.tool.run({
       name: format.tool,
       inputs: { src: srcHandle, cover: cover.id },
+      outputs: { audio: "out." + format.ext },
       values: values
     });
   } catch (error) {
@@ -1464,6 +2631,18 @@ async function encodeNext(context, job) {
   if (!run || run.exitCode !== 0) {
     fail("unavailable", ffmpegProblem(run));
   }
+  var outHandle = run.outputs && run.outputs.audio ? run.outputs.audio : null;
+  var handleId = "";
+  if (typeof outHandle === "string") handleId = outHandle;
+  else if (outHandle && outHandle.id) handleId = String(outHandle.id);
+  if (!handleId) {
+    fail("unavailable", "FFmpeg did not write \"" + track.file + "\".");
+  }
+
+  var folder = await ensureDestinationFolder(job.destination);
+  if (!folder.ok) fail("unavailable", folder.problem);
+  var outPath = joinPath(job.destination, track.file);
+  await saveToolOutput(track, handleId, outPath);
 
   var size = 0;
   try {
@@ -1545,21 +2724,35 @@ function parseUri(uri) {
   var q = rest.indexOf("?");
   var pathPart = q >= 0 ? rest.slice(0, q) : rest;
   var queryPart = q >= 0 ? rest.slice(q + 1) : "";
-  var slash = pathPart.indexOf("/");
-  var kind = slash >= 0 ? pathPart.slice(0, slash) : pathPart;
-  var id = slash >= 0 ? pathPart.slice(slash + 1) : "";
+  var parts = pathPart.split("/");
+  var source = "ytm";
+  var kind = "";
+  var id = "";
+  var first = String(parts[0] || "");
+  if (SOURCE_LABEL[first] && parts.length >= 3) {
+    source = first;
+    kind = String(parts[1] || "");
+    id = parts.slice(2).join("/");
+  } else {
+    kind = first;
+    id = parts.slice(1).join("/");
+  }
   var hints = parseQuery(queryPart);
-  if (kind === "track" && validVideoId(id)) return { kind: "track", id: id, hints: hints };
-  if (kind === "album" && validAlbumId(id)) return { kind: "album", id: id, hints: hints };
-  return null;
+  if (kind !== "track" && kind !== "album") return null;
+  if (!validSourceId(source, kind, id)) return null;
+  return { source: source, kind: kind, id: id, hints: hints };
 }
 
 function parseOptionId(optionId) {
   var text = String(optionId || "");
+  var match = /^ffdl-(ytm|deezer|soundcloud|audiomack)-(track|album)-(.+)$/.exec(text);
+  if (match && validSourceId(match[1], match[2], match[3])) {
+    return { source: match[1], kind: match[2], id: match[3], hints: {} };
+  }
   var trackMatch = /^ffdl-track-([A-Za-z0-9_-]{6,20})$/.exec(text);
-  if (trackMatch && validVideoId(trackMatch[1])) return { kind: "track", id: trackMatch[1], hints: {} };
+  if (trackMatch && validVideoId(trackMatch[1])) return { source: "ytm", kind: "track", id: trackMatch[1], hints: {} };
   var albumMatch = /^ffdl-album-(MPRE[A-Za-z0-9_-]{4,60})$/.exec(text);
-  if (albumMatch && validAlbumId(albumMatch[1])) return { kind: "album", id: albumMatch[1], hints: {} };
+  if (albumMatch && validAlbumId(albumMatch[1])) return { source: "ytm", kind: "album", id: albumMatch[1], hints: {} };
   return null;
 }
 
@@ -1578,17 +2771,21 @@ async function cacheGetJson(key) {
 }
 
 function trackOption(track, format, preferred) {
-  var uri = URI_PREFIX + "track/" + track.videoId + "?" + buildQuery({
+  var source = normalizeSource(track.source);
+  var preview = !!track.preview;
+  var uri = URI_PREFIX + source + "/track/" + track.id + "?" + buildQuery({
     t: track.title,
     a: track.artist,
     al: track.album,
     d: track.duration,
-    y: track.year
+    y: track.year,
+    p: preview ? "1" : ""
   });
   var label = track.artist ? track.artist : "Unknown artist";
-  var name = track.title + " – " + label + (track.album ? " · " + track.album : "") + " · YouTube Music · FFmpeg " + format.label;
+  var name = track.title + " – " + label + (track.album ? " · " + track.album : "") +
+    " · " + sourceDisplayName(source, preview) + " · FFmpeg " + format.label;
   var option = {
-    id: "ffdl-track-" + track.videoId,
+    id: "ffdl-" + source + "-track-" + track.id,
     name: clean(name, 500),
     kind: "external",
     uri: uri,
@@ -1597,7 +2794,7 @@ function trackOption(track, format, preferred) {
     availability: "available",
     eligible: true,
     reasons: [],
-    pageUrl: "https://music.youtube.com/watch?v=" + track.videoId
+    pageUrl: String(track.pageUrl || "")
   };
   if (track.duration > 0) option.size = Math.max(4000, Math.round(track.duration * format.bytesPerSecond));
   if (preferred) {
@@ -1608,15 +2805,18 @@ function trackOption(track, format, preferred) {
 }
 
 function albumOption(album, format, preferred) {
-  var uri = URI_PREFIX + "album/" + album.browseId + "?" + buildQuery({
+  var source = normalizeSource(album.source);
+  var preview = source === "deezer";
+  var uri = URI_PREFIX + source + "/album/" + album.id + "?" + buildQuery({
     t: album.title,
     a: album.artist,
     y: album.year
   });
+  var label = preview ? "Deezer (30s previews)" : (SOURCE_LABEL[source] || "FFmpeg Download");
   var name = album.title + (album.artist ? " – " + album.artist : "") + (album.year > 0 ? " (" + album.year + ")" : "") +
-    " · Album · YouTube Music · FFmpeg " + format.label;
+    " · Album · " + label + " · FFmpeg " + format.label;
   var option = {
-    id: "ffdl-album-" + album.browseId,
+    id: "ffdl-" + source + "-album-" + album.id,
     name: clean(name, 500),
     kind: "external",
     uri: uri,
@@ -1625,7 +2825,7 @@ function albumOption(album, format, preferred) {
     availability: "available",
     eligible: true,
     reasons: [],
-    pageUrl: "https://music.youtube.com/browse/" + album.browseId
+    pageUrl: String(album.pageUrl || ("https://music.youtube.com/browse/" + album.id))
   };
   if (preferred) {
     option.best = true;
@@ -1701,53 +2901,50 @@ async function find(context, query) {
     seen[key] = true;
     options.push(option);
   }
+  function addTracks(tracks) {
+    for (var i = 0; i < tracks.length && options.length < limit; i++) {
+      add(trackOption(tracks[i], format, options.length === 0));
+    }
+  }
+  function addAlbums(albums) {
+    for (var i = 0; i < albums.length && options.length < limit; i++) {
+      add(albumOption(albums[i], format, options.length === 0));
+    }
+  }
 
   if (isAlbumItem) {
     var albumQuery = text || ((itemArtist ? itemArtist + " " : "") + itemTitle).trim();
-    var albums = [];
-    try {
-      albums = await searchAlbums(ctx, albumQuery, limit);
-    } catch (error) {
-      if (!text) throw error;
+    var albumResult = await searchAllAlbums(ctx, albumQuery, limit);
+    if (albumResult.items.length === 0 && text && itemTitle && text !== itemTitle) {
+      albumResult = await searchAllAlbums(ctx, ((itemArtist ? itemArtist + " " : "") + itemTitle).trim(), limit);
     }
-    if (albums.length === 0 && text && itemTitle && text !== itemTitle) {
-      try {
-        albums = await searchAlbums(ctx, ((itemArtist ? itemArtist + " " : "") + itemTitle).trim(), limit);
-      } catch (error) {}
-    }
-    for (var a = 0; a < albums.length && options.length < limit; a++) {
-      add(albumOption(albums[a], format, a === 0));
-    }
+    addAlbums(albumResult.items);
     if (options.length === 0) {
-      // No album result. Offer the matching songs instead.
-      var fallbackSongs = [];
-      try {
-        fallbackSongs = await searchSongs(ctx, albumQuery, 5);
-      } catch (error) {
-        if (!text) throw error;
+      // No album result. Offer the matching songs from every source instead.
+      var fallback = await searchAllTracks(ctx, albumQuery, Math.min(limit, 8));
+      addTracks(fallback.items);
+      if (options.length === 0 && !text) {
+        if (fallback.errors.length > 0) throw fallback.errors[0];
+        if (albumResult.errors.length > 0) throw albumResult.errors[0];
       }
-      for (var fs = 0; fs < fallbackSongs.length; fs++) add(trackOption(fallbackSongs[fs], format, fs === 0));
     }
   } else {
     var songQuery = text || ((itemArtist && itemTitle.toLowerCase().indexOf(itemArtist.toLowerCase()) < 0 ? itemArtist + " " : "") + itemTitle).trim();
-    var songs = [];
-    try {
-      songs = await searchSongs(ctx, songQuery, limit);
-    } catch (error) {
-      if (!text) throw error;
-    }
-    for (var s = 0; s < songs.length && options.length < limit; s++) {
-      add(trackOption(songs[s], format, s === 0));
-    }
-    if (!item && text) {
-      var albumHits = [];
-      try {
-        albumHits = await searchAlbums(ctx, text, 5);
-      } catch (error) {}
-      for (var ah = 0; ah < albumHits.length && options.length < limit; ah++) {
-        add(albumOption(albumHits[ah], format, false));
+    var songResult = await searchAllTracks(ctx, songQuery, limit);
+    if (!item && text && limit > 4) {
+      // A plain text search also lists matching albums. Keep three slots for them.
+      var trackSlots = limit - 3;
+      addTracks(songResult.items.slice(0, trackSlots));
+      var albumHits = await searchAllAlbums(ctx, text, Math.max(1, limit - options.length));
+      addAlbums(albumHits.items);
+      var extraSongs = songResult.items.slice(trackSlots);
+      for (var e = 0; e < extraSongs.length && options.length < limit; e++) {
+        add(trackOption(extraSongs[e], format, false));
       }
+    } else {
+      addTracks(songResult.items);
     }
+    if (options.length === 0 && !text && songResult.errors.length > 0) throw songResult.errors[0];
   }
 
   var result = options.slice(0, limit);
@@ -1768,9 +2965,24 @@ async function resolve(context, input) {
     var ref = parseOptionId(optionId);
     if (ref) {
       if (ref.kind === "track") {
-        return trackOption({ videoId: ref.id, title: "YouTube Music track", artist: "", album: "", duration: 0 }, format, false);
+        return trackOption({
+          source: ref.source,
+          id: ref.id,
+          title: (SOURCE_LABEL[ref.source] || "FFmpeg Download") + " track",
+          artist: "",
+          album: "",
+          duration: 0,
+          year: 0,
+          preview: ref.source === "deezer"
+        }, format, false);
       }
-      return albumOption({ browseId: ref.id, title: "YouTube Music album", artist: "", year: 0 }, format, false);
+      return albumOption({
+        source: ref.source,
+        id: ref.id,
+        title: (SOURCE_LABEL[ref.source] || "FFmpeg Download") + " album",
+        artist: "",
+        year: 0
+      }, format, false);
     }
   }
   return {
@@ -1801,14 +3013,14 @@ async function submit(context, input) {
   var ctx = context || {};
   var inp = input || {};
   if (inp.kind !== "external") {
-    return rejectSubmission("FFmpeg Download accepts its own YouTube Music options only.");
+    return rejectSubmission("FFmpeg Download accepts its own options only.");
   }
   var ref = parseUri(inp.uri);
   if (!ref) {
     var fromOption = parseOptionId(clean(inp.optionId, 200));
     if (fromOption) ref = fromOption;
   }
-  if (!ref) return rejectSubmission("This link is not a YouTube Music track or album option.");
+  if (!ref) return rejectSubmission("This link is not an FFmpeg Download track or album option.");
   var submissionId = clean(inp.submissionId, 200);
   var destination = String(inp.destination || "").trim();
   if (!submissionId || !destination) {
@@ -1830,6 +3042,7 @@ async function submit(context, input) {
     submissionId: submissionId,
     externalId: externalId,
     kind: ref.kind,
+    source: ref.source,
     targetId: ref.id,
     hints: ref.hints || {},
     name: clean(inp.name, 300) || clean((ref.hints && ref.hints.t) || "", 300) || "FFmpeg Download",
