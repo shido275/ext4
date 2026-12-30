@@ -1,14 +1,14 @@
 {
   "id": "com.example.ffmpegdownload",
   "name": "FFMPEG Download",
-  "description": "Downloads music from YouTube Music, SoundCloud, Audiomack and Deezer, encodes it with FFmpeg, and tags it with MusicBrainz and Discogs metadata. Choose MP3, M4A or FLAC, and get cover art and tags in every file.",
+  "description": "Downloads music from YouTube Music, SoundCloud, Audiomack and Deezer, encodes it with FFmpeg, and tags it with MusicBrainz and Discogs metadata. Deezer tracks download as full FLAC files. Choose MP3, M4A or FLAC for the other sources, with cover art and tags in every file.",
   "icon": "assets/icon.svg",
   "publisher": "shido275",
   "tags": [
     "music",
     "download"
   ],
-  "version": "0.3.1",
+  "version": "0.4.0",
   "license": "MIT",
   "sdk": "1.0.0",
   "backend": "backend.js",
@@ -24,7 +24,8 @@
     "files.server.write",
     "tool:ffmpeg-mp3",
     "tool:ffmpeg-flac",
-    "tool:ffmpeg-m4a"
+    "tool:ffmpeg-m4a",
+    "tool:ffmpeg-flac-copy"
   ],
   "providers": [
     {
@@ -77,7 +78,7 @@
           "label": "FLAC 16-bit"
         }
       ],
-      "hint": "FFmpeg encodes each track and adds cover art and tags. Source audio is lossy, so FLAC keeps it in a larger lossless file. Deezer and preview-only SoundCloud tracks are 30s previews."
+      "hint": "FFmpeg encodes each track and adds cover art and tags. FLAC keeps the source quality in a larger file. Deezer tracks are always full FLAC. Preview-only SoundCloud tracks are 30s previews."
     },
     {
       "id": "discogsToken",
@@ -85,6 +86,13 @@
       "kind": "secret",
       "required": false,
       "hint": "A Discogs personal access token lets the plugin add Discogs data (genres, labels, catalog numbers, year) when MusicBrainz has no match or misses a field."
+    },
+    {
+      "id": "deezerArl",
+      "label": "Deezer account cookie (arl)",
+      "kind": "secret",
+      "required": false,
+      "hint": "Optional. Paste the arl cookie from a signed-in deezer.com browser session (Developer tools > Application > Cookies). Deezer downloads are full FLAC only and need a Deezer HiFi plan."
     }
   ],
   "tools": [
@@ -403,7 +411,109 @@
       ],
       "timeoutSeconds": 150,
       "description": "Encode an audio stream to M4A AAC 256 kbps with cover art and iTunes tags"
+    },
+    {
+      "name": "ffmpeg-flac-copy",
+      "kind": "executable",
+      "binaries": [
+        {
+          "os": "windows",
+          "arch": "amd64",
+          "path": "bin/ffmpeg-windows-amd64.exe",
+          "sha256": "db4f77912ef29f533ca1d4b4e580210ba35f43cb30d2d09670973209f00a1580"
+        },
+        {
+          "os": "windows",
+          "arch": "arm64",
+          "path": "bin/ffmpeg-windows-arm64.exe",
+          "sha256": "91137e217dfa3897fadd710e75a19253f1daa15437a1d0d91f98baef1b723e35"
+        },
+        {
+          "os": "linux",
+          "arch": "amd64",
+          "path": "bin/ffmpeg-linux-amd64",
+          "sha256": "c7a9a678cd4a1bce9473b24e11676b891dc8ab595054f79a47379b6f4b9ff5b3"
+        },
+        {
+          "os": "linux",
+          "arch": "arm64",
+          "path": "bin/ffmpeg-linux-arm64",
+          "sha256": "9dbf9efd0060bff5714097a63c172aaec19401e69f2421ec528cad74e04d42e3"
+        },
+        {
+          "os": "darwin",
+          "arch": "amd64",
+          "path": "bin/ffmpeg-darwin-amd64",
+          "sha256": "9c022292f7bc8c07f529b1458080ff95e308e7217d3fcd75eeecb94131161994"
+        },
+        {
+          "os": "darwin",
+          "arch": "arm64",
+          "path": "bin/ffmpeg-darwin-arm64",
+          "sha256": "68f5a73fd17c6423b80f392980be2af758658a78b69a4e30f86b5c99dd9beeac"
+        }
+      ],
+      "arguments": [
+        "-hide_banner",
+        "-nostdin",
+        "-y",
+        "-loglevel",
+        "error",
+        "-i",
+        "{input:src}",
+        "-f",
+        "image2",
+        "-c:v",
+        "{value:t_cover_fmt}",
+        "-i",
+        "{input:cover}",
+        "-map",
+        "0:a:0",
+        "-map",
+        "1:v:0",
+        "-map_metadata",
+        "-1",
+        "-c:a",
+        "copy",
+        "-c:v",
+        "copy",
+        "-disposition:v:0",
+        "attached_pic",
+        "-f",
+        "flac",
+        "-metadata",
+        "{value:t_title}",
+        "-metadata",
+        "{value:t_artist}",
+        "-metadata",
+        "{value:t_album}",
+        "-metadata",
+        "{value:t_album_artist}",
+        "-metadata",
+        "{value:t_date}",
+        "-metadata",
+        "{value:t_genre}",
+        "-metadata",
+        "{value:t_track}",
+        "-metadata",
+        "{value:t_disc}",
+        "-metadata",
+        "{value:t_isrc}",
+        "-metadata",
+        "{value:t_label}",
+        "-metadata",
+        "{value:t_catalognumber}",
+        "-metadata",
+        "{value:t_mb_trackid}",
+        "-metadata",
+        "{value:t_mb_albumid}",
+        "-metadata",
+        "{value:t_mb_artistid}",
+        "{output:audio}"
+      ],
+      "timeoutSeconds": 240,
+      "description": "Copy a Deezer FLAC stream into a FLAC file with cover art, Vorbis tags and no re-encoding"
     }
   ],
-  "releaseNotes": "Version 0.3.1: Fixes the install error \"This file isn't a valid plugin package, or its signature doesn't match.\" The audio format hint was longer than Caye's 200-character limit for a connection field hint. It is now shorter. The publisher is now shido275. The plugin code, permissions and tool arguments are unchanged from 0.3.0. If you update from 0.2.1, the administrator must approve the three FFmpeg tools again."
+  "releaseNotes": "Version 0.4.0: Deezer downloads are full FLAC tracks now, never 30-second previews. Add your Deezer account cookie (arl) in the connection settings; Deezer HiFi is needed for FLAC. The plugin asks Deezer for the FULL FLAC stream, decrypts it inside Caye, and the new ffmpeg-flac-copy tool copies it into a tagged FLAC file with cover art. Without the cookie, Deezer is hidden from search. YouTube Music is the main search source again: it takes 60% of the track results. The administrator must approve the new ffmpeg-flac-copy tool once."
 }

@@ -1,7 +1,7 @@
 {
   "name": "com.example.ffmpegdownload",
-  "version": "0.3.1",
-  "description": "Downloads music from YouTube Music, SoundCloud, Audiomack and Deezer, encodes it with FFmpeg, and tags it with MusicBrainz and Discogs metadata.",
+  "version": "0.4.0",
+  "description": "Downloads music from YouTube Music, SoundCloud, Audiomack and Deezer, encodes it with FFmpeg, and tags it with MusicBrainz and Discogs metadata. Deezer tracks download as full FLAC files.",
   "main": "backend.js",
   "scripts": {
     "dev": "caye package dev",
