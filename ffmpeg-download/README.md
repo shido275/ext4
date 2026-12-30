@@ -27,6 +27,8 @@ Version 0.3.1 fixes the install error `This file isn't a valid plugin package, o
 
 Version 0.4.0 removes the Deezer 30-second previews. Deezer downloads are full FLAC tracks only and need a Deezer HiFi account with its `arl` cookie in the connection settings. The new `ffmpeg-flac-copy` tool copies the Deezer FLAC into a tagged FLAC file with cover art. YouTube Music is the main search source again.
 
+Version 0.4.1 stops a Deezer job with a clear message when the stream URL keeps failing (it no longer retries for ever), gives multi-disc Deezer albums the right disc total without a MusicBrainz match, and keeps a slow cover download inside the status call time budget.
+
 ## Formats and tags
 
 Pick one format per connection:
@@ -47,7 +49,7 @@ Every file gets the cover as an attached picture (JPEG/PNG). MusicBrainz is the 
 - **Tool approval.** The plugin declares four tools: `ffmpeg-mp3`, `ffmpeg-flac`, `ffmpeg-m4a` and `ffmpeg-flac-copy`. Each runs the bundled FFmpeg with fixed arguments. An administrator must approve each tool once. Caye extracts the binary to a private folder and makes it executable only after approval. Without approval the download stops with a clear error. If a plugin update changes the arguments of a tool, Caye disables that tool until an administrator approves it again. Version 0.4.0 adds the new `ffmpeg-flac-copy` tool, so approve it once after this update. The other three tools are unchanged since 0.3.0.
 - **Tool permissions.** The plugin asks for `tool:ffmpeg-mp3`, `tool:ffmpeg-flac`, `tool:ffmpeg-m4a` and `tool:ffmpeg-flac-copy`.
 - **File permissions.** The plugin asks for `files.server` and `files.server.write` to check and create the download folder and to save finished files into it. Approve the download folder for the plugin, or approve the write request when Caye asks.
-- **Deezer account cookie (optional).** Deezer downloads need a Deezer account with a HiFi (lossless) plan. Sign in on deezer.com in a browser, open the developer tools, copy the value of the `arl` cookie (Application > Cookies > `https://www.deezer.com` > `arl`), and paste it into the "Deezer account cookie (arl)" field. Without this cookie, Deezer is hidden from search. The cookie stays in Caye's secret store and is sent only to deezer.com and media.deezer.com.
+- **Deezer account cookie (optional).** Deezer downloads need a Deezer account with a HiFi (lossless) plan. Sign in on deezer.com in a browser, open the developer tools, copy the value of the `arl` cookie (Application > Cookies > `https://www.deezer.com` > `arl`), and paste it into the "Deezer account cookie (arl)" field. Without this cookie, Deezer is hidden from search. The cookie stays in Caye's secret store and is sent only to www.deezer.com (the plugin's Deezer web session).
 - **Discogs token (optional).** Create a personal access token on Discogs and paste it in the connection settings.
 
 ## Bundled FFmpeg

@@ -1518,7 +1518,7 @@ async function deezerResolveTrack(context, job, track) {
     if (kind === "empty") fail("unavailable", "Deezer did not answer the track request. Try again later.");
     break;
   }
-  if (!data) fail("unavailable", "Deezer did not return \"" + name + "\" for this account.");
+  if (!data) fail("unavailable", "Deezer did not return \"" + name + "\" for this account. Copy a fresh arl cookie from a signed-in deezer.com tab and try again; the track may also be unavailable on Deezer.");
   var trackToken = String(data.TRACK_TOKEN || "");
   if (!trackToken) fail("unavailable", "Deezer did not give a stream token for \"" + name + "\".");
   var flacSize = Number(data.FILESIZE_FLAC) || 0;
@@ -1535,8 +1535,7 @@ async function deezerResolveTrack(context, job, track) {
     crypt: url.indexOf("/media/") >= 0 || url.indexOf("/mobile/") >= 0,
     size: flacSize,
     count: Math.ceil(flacSize / DZ_CHUNK_BYTES),
-    got: 0,
-    fail: 0
+    got: 0
   };
 }
 
@@ -1595,6 +1594,8 @@ async function deezerStageAndEncode(context, job, track, plan) {
   if (!cover && track.fallbackCover && track.fallbackCover !== plan.fallbackCoverUrl) cover = await fetchImageHandle(track.fallbackCover);
   if (!cover) cover = await defaultCoverHandle();
   if (!cover) fail("unavailable", "Could not fetch the cover art for \"" + name + "\".");
+  // A slow cover host must not use up the time that staging, FFmpeg and saving need.
+  if (msLeft(context) < 14000) return { status: "wait" };
 
   // Stage the decrypted FLAC as one input handle. caye.stage takes at most 1 MiB of
   // base64 text (about 768 KiB of bytes) per call and 64 MiB per handle.
@@ -1669,6 +1670,7 @@ async function deezerStageAndEncode(context, job, track, plan) {
   job.index = job.index + 1;
   job.tries = 0;
   job.dz = null;
+  job.dzTries = 0;
   if (job.index >= plan.tracks.length) {
     job.state = "done";
     job.bytesTotal = job.bytesDone;
@@ -1721,16 +1723,17 @@ async function deezerNext(context, job, track, plan) {
         if (part.bytes !== want) bad = true;
       }
       if (bad) {
-        dz.fail = (dz.fail || 0) + 1;
-        if (part.expired && dz.fail < DZ_TRACK_TRIES) {
+        // The retry counter lives in the job record, so it also counts URL renewals.
+        job.dzTries = (Number(job.dzTries) || 0) + 1;
+        if (job.dzTries >= DZ_TRACK_TRIES) {
+          fail("unavailable", "Deezer did not send the audio for \"" + (clean(track.title, 80) || "this track") + "\" (HTTP " + (part.status || "error") + "). Try again later.");
+        }
+        if (part.expired) {
           // The stream URL can expire. Get a fresh one and continue.
           job.dz = null;
           await saveJob(job);
           if (msLeft(context) < DZ_FETCH_MIN_MS + 4000) return false;
           return await deezerNext(context, job, track, plan);
-        }
-        if (dz.fail >= DZ_TRACK_TRIES) {
-          fail("unavailable", "Deezer did not send the audio for \"" + (clean(track.title, 80) || "this track") + "\" (HTTP " + (part.status || "error") + "). Try again later.");
         }
         await saveJob(job);
         if (msLeft(context) < DZ_FETCH_MIN_MS + 2000) return false;
@@ -1743,7 +1746,7 @@ async function deezerNext(context, job, track, plan) {
         fail("unavailable", "Caye could not keep the decrypted Deezer audio in its cache.");
       }
       dz.got = dz.got + 1;
-      dz.fail = 0;
+      job.dzTries = 0;
       await saveJob(job);
     }
 
@@ -3077,6 +3080,11 @@ async function planDeezerAlbum(context, job, format, token) {
   var dgRelease = extra.dgRelease;
   var dgX = extra.dgX;
 
+  var discTotal = 1;
+  for (var d = 0; d < rows.length; d++) {
+    var dn = parseInt(rows[d].disk_number, 10) || 0;
+    if (dn > discTotal) discTotal = dn;
+  }
   var used = {};
   var tracks = [];
   for (var i = 0; i < rows.length; i++) {
@@ -3100,7 +3108,7 @@ async function planDeezerAlbum(context, job, format, token) {
       trackNo: trackNo,
       trackTotal: total,
       discNo: discNo,
-      discTotal: 1,
+      discTotal: discTotal,
       fallbackCover: fallbackCover
     };
     var mb = null;
