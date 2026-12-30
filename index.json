@@ -4,12 +4,12 @@
     {
       "pluginId": "com.example.ffmpegdownload",
       "name": "FFMPEG Download",
-      "version": "0.4.0",
-      "url": "https://github.com/shido275/ext4/releases/download/com.example.ffmpegdownload-0.4.0/ffmpegdownload-0.4.0.zip",
-      "digest": "2c188ce4b6cd4b12713e60aba2fe70d326aad311edbfb6ec6669e834dd806b3a",
+      "version": "0.4.1",
+      "url": "https://github.com/shido275/ext4/releases/download/com.example.ffmpegdownload-0.4.1/ffmpegdownload-0.4.1.zip",
+      "digest": "d73d05f609c5b021ca7bf031c22315b165dff57b95dc88f76d937a15955eb969",
       "publisher": "shido275",
       "sdk": "^1.0.0",
-      "notes": "Version 0.4.0: Deezer downloads are full FLAC tracks now, never 30-second previews. Add your Deezer account cookie (arl) in the connection settings; Deezer HiFi is needed for FLAC. The plugin asks Deezer for the FULL FLAC stream, decrypts it inside Caye, and the new ffmpeg-flac-copy tool copies it into a tagged FLAC file with cover art. Without the cookie, Deezer is hidden from search. YouTube Music is the main search source again: it takes 60% of the track results. The administrator must approve the new ffmpeg-flac-copy tool once.",
+      "notes": "Version 0.4.1: Deezer downloads are full FLAC tracks, never 30-second previews. Add your Deezer account cookie (arl) in the connection settings; Deezer HiFi is needed for FLAC. The plugin asks Deezer for the FULL FLAC stream, decrypts it inside Caye, and the new ffmpeg-flac-copy tool copies it into a tagged FLAC file with cover art. Without the cookie, Deezer is hidden from search. YouTube Music is the main search source again: it takes 60% of the track results. The administrator must approve the new ffmpeg-flac-copy tool once. This update stops a Deezer job with a clear message when the stream URL keeps failing, fixes the disc total of multi-disc Deezer albums, and keeps cover art time inside the status budget.",
       "description": "Downloads music from YouTube Music, SoundCloud, Audiomack and Deezer, encodes it with FFmpeg, and tags it with MusicBrainz and Discogs metadata. Deezer tracks download as full FLAC files. Choose MP3, M4A or FLAC for the other sources, with cover art and tags in every file.",
       "tags": [
         "music",
