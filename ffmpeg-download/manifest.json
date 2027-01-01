@@ -1,14 +1,14 @@
 {
   "id": "com.example.ffmpegdownload",
   "name": "FFMPEG Download",
-  "description": "Downloads music from YouTube Music, SoundCloud, Audiomack and Deezer, encodes it with FFmpeg, and tags it with MusicBrainz and Discogs metadata. Deezer tracks download as full FLAC files. Choose MP3, M4A or FLAC for the other sources, with cover art and tags in every file.",
+  "description": "Downloads music from YouTube Music, SoundCloud, Audiomack and Deezer, encodes it with FFmpeg, and tags it with MusicBrainz and Discogs metadata. Deezer tracks download as full FLAC files. Choose MP3, M4A or FLAC for the other sources, with cover art, lyrics, SponsorBlock skipping and templates.",
   "icon": "assets/icon.svg",
   "publisher": "shido275",
   "tags": [
     "music",
     "download"
   ],
-  "version": "0.4.1",
+  "version": "0.5.0",
   "license": "MIT",
   "sdk": "1.0.0",
   "backend": "backend.js",
@@ -79,6 +79,62 @@
         }
       ],
       "hint": "FFmpeg encodes each track and adds cover art and tags. FLAC keeps the source quality in a larger file. Deezer tracks are always full FLAC. Preview-only SoundCloud tracks are 30s previews."
+    },
+    {
+      "id": "sponsorBlock",
+      "label": "Skip non-music parts (SponsorBlock)",
+      "kind": "choice",
+      "required": false,
+      "default": "off",
+      "options": [
+        {
+          "value": "off",
+          "label": "Off"
+        },
+        {
+          "value": "music_offtopic",
+          "label": "Non-music parts only"
+        },
+        {
+          "value": "default",
+          "label": "All but filler"
+        },
+        {
+          "value": "all",
+          "label": "All categories"
+        }
+      ],
+      "hint": "YouTube Music only. Removes SponsorBlock-marked parts at segment boundaries. music_offtopic skips non-music parts; default skips all but filler; all skips filler too."
+    },
+    {
+      "id": "lyrics",
+      "label": "Embed lyrics (LRCLIB)",
+      "kind": "choice",
+      "required": false,
+      "default": "off",
+      "options": [
+        {
+          "value": "off",
+          "label": "Off"
+        },
+        {
+          "value": "plain",
+          "label": "Plain lyrics"
+        },
+        {
+          "value": "synced",
+          "label": "Synced lyrics (LRC)"
+        }
+      ],
+      "hint": "Looks up the track on LRCLIB by title, artist, album and length. MP3, FLAC and M4A files get a lyrics tag. synced keeps LRC timestamps; plain writes the text only."
+    },
+    {
+      "id": "filenameTemplate",
+      "label": "File name template (optional)",
+      "kind": "text",
+      "required": false,
+      "default": "",
+      "hint": "Tokens: {artist} {title} {album} {album_artist} {track} {disc} {year}. Example: {artist} - {title}. Leave empty for the default file name."
     },
     {
       "id": "discogsToken",
@@ -199,6 +255,8 @@
         "{value:t_mb_albumid}",
         "-metadata",
         "{value:t_mb_artistid}",
+        "-metadata",
+        "{value:t_lyrics}",
         "{output:audio}"
       ],
       "timeoutSeconds": 150,
@@ -307,6 +365,8 @@
         "{value:t_mb_albumid}",
         "-metadata",
         "{value:t_mb_artistid}",
+        "-metadata",
+        "{value:t_lyrics}",
         "{output:audio}"
       ],
       "timeoutSeconds": 240,
@@ -407,6 +467,8 @@
         "{value:t_comment}",
         "-metadata",
         "{value:t_copyright}",
+        "-metadata",
+        "{value:t_lyrics}",
         "{output:audio}"
       ],
       "timeoutSeconds": 150,
@@ -509,11 +571,13 @@
         "{value:t_mb_albumid}",
         "-metadata",
         "{value:t_mb_artistid}",
+        "-metadata",
+        "{value:t_lyrics}",
         "{output:audio}"
       ],
       "timeoutSeconds": 240,
       "description": "Copy a Deezer FLAC stream into a FLAC file with cover art, Vorbis tags and no re-encoding"
     }
   ],
-  "releaseNotes": "Version 0.4.1: Deezer downloads are full FLAC tracks, never 30-second previews. Add your Deezer account cookie (arl) in the connection settings; Deezer HiFi is needed for FLAC. The plugin asks Deezer for the FULL FLAC stream, decrypts it inside Caye, and the new ffmpeg-flac-copy tool copies it into a tagged FLAC file with cover art. Without the cookie, Deezer is hidden from search. YouTube Music is the main search source again: it takes 60% of the track results. The administrator must approve the new ffmpeg-flac-copy tool once. This update stops a Deezer job with a clear message when the stream URL keeps failing, fixes the disc total of multi-disc Deezer albums, and keeps cover art time inside the status budget."
+  "releaseNotes": "Version 0.5.0 adds four features from yt-dlp and YTDLnis. SponsorBlock: YouTube Music tracks can skip SponsorBlock-marked parts (music_offtopic, all but filler, or every category); the plugin rebuilds the HLS playlist without those segments, so cuts follow the segment boundaries (about 5 seconds). Lyrics: the plugin looks the track up on LRCLIB and writes plain or synced (LRC) lyrics into the lyrics tag of MP3, FLAC and M4A files, and Deezer FLAC files. Pasted links: a YouTube, YouTube Music, SoundCloud or Deezer track or album link in search returns that item first. File name templates: an optional template with {artist}, {title}, {album}, {album_artist}, {track}, {disc} and {year}. All four FFmpeg tools now take one more metadata argument (the lyrics tag), so an administrator must approve them again once. With the new settings off, behaviour is the same as 0.4.1."
 }
